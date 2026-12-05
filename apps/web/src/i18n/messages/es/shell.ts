@@ -53,6 +53,7 @@ export default {
     workspace: 'Espacio de trabajo',
     agents: 'Agentes de IA',
     approvals: 'Aprobaciones',
+    sharedInbox: 'Bandeja compartida',
     reports: 'Informes',
     dashboards: 'Paneles',
     setup: 'Configuración',

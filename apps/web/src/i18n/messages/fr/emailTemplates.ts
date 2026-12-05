@@ -1,0 +1,51 @@
+import type { Translation } from '../../index.ts';
+
+export default {
+  form: 'Modèle d’e-mail',
+  new: 'Nouveau modèle',
+  newShared: 'Nouveau modèle de l’organisation',
+  newPersonal: 'Nouveau modèle personnel',
+  editTitle: 'Modifier {name}',
+  edit: 'Modifier {name}',
+  delete: 'Supprimer {name}',
+  deleteTitle: 'Supprimer le modèle {name} ?',
+  deleteMessage: 'Plus personne ne pourra rédiger d’e-mails à partir de ce modèle. Les e-mails déjà rédigés avec ce modèle ne sont pas modifiés.',
+  saved: 'Modèle {name} enregistré',
+  deleted: 'Modèle {name} supprimé',
+  object: 'Pour',
+  objectHelp: 'Le modèle est proposé sur ces enregistrements et peut utiliser leurs champs.',
+  anyObject: 'Tous les enregistrements',
+  placeholders: 'Les espaces réservés sont remplis lorsque quelqu’un choisit le modèle :',
+  placeholderRecord: 'un champ de l’enregistrement',
+  placeholderRelated: 'un champ d’un enregistrement auquel il fait référence (ici, le compte)',
+  placeholderRecipient: 'le contact ou la piste à qui l’e-mail est destiné',
+  placeholderPeople: 'le propriétaire de l’enregistrement et vous, l’expéditeur',
+  placeholderHidden: 'Les champs que l’expéditeur n’est pas autorisé à voir restent vides.',
+  emptyShared: 'Aucun modèle de l’organisation pour le moment',
+  emptyPersonal: 'Aucun modèle personnel pour le moment',
+  emptyHelp: 'Les modèles remplissent l’objet et le message d’un e-mail avec les champs d’un enregistrement.',
+  listShared: 'Modèles de l’organisation',
+  listPersonal: 'Vos modèles',
+
+  setup: {
+    title: 'Modèles d’e-mails',
+    subtitle: 'Modèles à partir desquels tout le monde peut rédiger des e-mails. Chacun conserve aussi ses propres modèles dans Mes paramètres.',
+  },
+  personal: {
+    title: 'Vos modèles d’e-mails',
+    help: 'Ces modèles ne sont visibles et utilisables que par vous. Les modèles de votre organisation sont également proposés.',
+  },
+
+  picker: {
+    button: 'Modèles',
+    shared: 'Organisation',
+    personal: 'Les vôtres',
+    empty: 'Aucun modèle n’est encore proposé pour cet enregistrement.',
+    manage: 'Gérer vos modèles',
+    loading: 'Remplissage du modèle…',
+    replaceTitle: 'Remplacer votre brouillon ?',
+    replaceMessage: 'L’objet et le message que vous avez rédigés sont remplacés par le modèle.',
+    replace: 'Remplacer',
+    using: 'À partir du modèle {name}',
+  },
+} satisfies Translation['emailTemplates'];

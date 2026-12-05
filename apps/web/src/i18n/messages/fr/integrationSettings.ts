@@ -46,6 +46,12 @@ export default {
     disconnectTitle: 'Déconnecter {account} ?',
     disconnectMessage: 'titoForce arrête de synchroniser ce compte et supprime ses identifiants enregistrés. Les e-mails et réunions déjà consignés restent sur leurs enregistrements.',
     disconnected: 'Compte déconnecté : {account}',
+    inbox: 'Boîte de réception partagée : {name}',
+    inboxManagedAdmin:
+      'Cette boîte mail est une boîte de réception partagée : ses e-mails sont consignés selon les paramètres de la boîte de réception, que vous modifiez dans {link}.',
+    inboxSetupLink: 'Configuration › Boîtes partagées',
+    inboxManaged:
+      'Cette boîte mail est une boîte de réception partagée : ses e-mails sont consignés selon les paramètres de la boîte de réception, qu’un administrateur modifie dans la configuration.',
   },
 
   sync: {

@@ -53,6 +53,7 @@ export default {
     workspace: 'Arbeitsbereich',
     agents: 'KI-Agenten',
     approvals: 'Genehmigungen',
+    sharedInbox: 'Gemeinsamer Posteingang',
     reports: 'Berichte',
     dashboards: 'Dashboards',
     setup: 'Setup',

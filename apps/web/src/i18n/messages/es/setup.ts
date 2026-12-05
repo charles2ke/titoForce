@@ -20,6 +20,8 @@ export default {
     apps: 'Aplicaciones',
     translations: 'Traducciones',
     integrations: 'Correo, calendario y teléfono',
+    emailTemplates: 'Plantillas de correo',
+    sharedInboxes: 'Bandejas compartidas',
     automations: 'Automatizaciones',
     approvalProcesses: 'Procesos de aprobación',
     runs: 'Historial de ejecuciones',

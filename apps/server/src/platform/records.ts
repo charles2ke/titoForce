@@ -207,6 +207,8 @@ export interface WriteOptions {
   allowDuplicates?: boolean;
   /** Backdated created/updated timestamp (seeding, and activities logged from email). */
   timestamp?: string;
+  /** The id of the new record, from `newRecordId` (e.g. when its files are uploaded before the record is saved). */
+  id?: string;
   /** Extra writes committed in the same transaction as a new record (e.g. the details of a logged email). */
   afterInsert?: (tx: Db, record: CrmRecord) => Promise<void>;
   /**
@@ -317,7 +319,7 @@ export class RecordService {
   }
 
   /** The ids among `ids` (records of one object) that the principal can read. */
-  private async readableIds(principal: Principal, object: string, ids: string[]): Promise<Set<string>> {
+  async readableIds(principal: Principal, object: string, ids: string[]): Promise<Set<string>> {
     const def = this.metadata.get(object);
     if (!def || !ids.length) return new Set();
     const { read } = await this.accessScope(principal, def);
@@ -827,6 +829,11 @@ export class RecordService {
     );
   }
 
+  /** An id for a record of the object that is created later (`WriteOptions.id`). */
+  newRecordId(object: string): string {
+    return newId(this.metadata.require(object).keyPrefix);
+  }
+
   async create(principal: Principal, object: string, input: RecordData, opts: WriteOptions = {}): Promise<CrmRecord> {
     const def = this.metadata.require(object);
     assertCanCreate(principal, object);
@@ -848,7 +855,7 @@ export class RecordService {
     if (ownerId) await this.assertOwner(ownerId);
     const owner = ownerId ?? principal.userId ?? (await this.users.defaultOwnerId());
     const now = opts.timestamp ?? nowIso();
-    const id = newId(def.keyPrefix);
+    const id = opts.id ?? newId(def.keyPrefix);
     const { fields, name } = this.finalize(def, values, { id, ownerId: owner, createdAt: now, updatedAt: now });
     const record: CrmRecord = { id, object, name, ownerId: owner, createdAt: now, updatedAt: now, createdBy: principal.userId, updatedBy: principal.userId, fields };
     this.checkValidationRules(def, toFlat(record));

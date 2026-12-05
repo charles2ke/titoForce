@@ -70,6 +70,12 @@ export default {
     disconnectMessage: 'titoForce stops syncing this account and deletes its stored credentials. Emails and meetings already logged stay on their records.',
     /** Toast. */
     disconnected: '{account} disconnected',
+    /** Badge on a mailbox that is a shared inbox; {name} is the inbox's name. */
+    inbox: 'Shared inbox: {name}',
+    /** Shown instead of a shared inbox's sync settings to the administrator; {link} is inboxSetupLink. */
+    inboxManagedAdmin: "This mailbox is a shared inbox: its mail is logged with the inbox's settings, which you change in {link}.",
+    inboxSetupLink: 'Setup › Shared inboxes',
+    inboxManaged: "This mailbox is a shared inbox: its mail is logged with the inbox's settings, which an administrator changes in Setup.",
   },
 
   /** Toast after syncing an account by hand. */

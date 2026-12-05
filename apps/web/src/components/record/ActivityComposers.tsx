@@ -1,16 +1,17 @@
-import type { CallState, CrmRecord, MeetingResult, ObjectDef, SendEmailRequest, SendEmailResult } from '@titoforce/shared';
-import { CALL_OUTCOMES } from '@titoforce/shared';
+import type { CallState, CrmRecord, EmailTemplateDTO, MeetingResult, ObjectDef, RenderedEmailTemplate, SendEmailRequest, SendEmailResult, SendSmsRequest, SendSmsResult } from '@titoforce/shared';
+import { CALL_OUTCOMES, SMS_MAX_LENGTH } from '@titoforce/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Paperclip, Phone, PhoneOff, Reply, Send, X } from 'lucide-react';
+import { Check, FileText, Paperclip, Phone, PhoneOff, Reply, Send, X } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { api } from '../../api.ts';
+import { api, errorMessage } from '../../api.ts';
 import { t, tx } from '../../i18n/index.ts';
 import { toDateInput } from '../../lib/format.ts';
 import { invalidateRecordData } from '../../lib/hooks.ts';
 import { calendarLabel, callOutcomeLabel, contactPoints, formatBytes, formatDuration, readAsDataUrl, splitAddresses, useConnectedAccounts, useIntegrationStatus } from '../../lib/integrations.ts';
-import { useToast } from '../feedback.tsx';
-import { Button, cx, ErrorBanner, Popover, Toggle } from '../ui.tsx';
+import { useConfirm, useToast } from '../feedback.tsx';
+import { Button, cx, ErrorBanner, Popover, Spinner, Toggle } from '../ui.tsx';
+import { useEmailTemplates } from '../EmailTemplates.tsx';
 import { useRecordFiles } from './RecordFiles.tsx';
 
 /** Prefills the email composer, e.g. to answer an email from the timeline. */
@@ -20,6 +21,8 @@ export interface EmailDraft {
   /** Activity id of the email being answered. */
   inReplyTo: string | null;
   replyingTo: string;
+  /** Mailbox to answer from: the shared inbox the email came in through. */
+  accountId?: string | null;
 }
 
 const refreshAfterWrite = (qc: ReturnType<typeof useQueryClient>) => Promise.all([invalidateRecordData(qc), qc.invalidateQueries({ queryKey: ['attachments'] })]);
@@ -29,9 +32,11 @@ const refreshAfterWrite = (qc: ReturnType<typeof useQueryClient>) => Promise.all
 export function EmailComposer({ def, record, draft, onCancelReply }: { def: ObjectDef; record: CrmRecord; draft: EmailDraft | null; onCancelReply: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const confirm = useConfirm();
   const status = useIntegrationStatus();
   const accounts = useConnectedAccounts();
   const recordFiles = useRecordFiles(def, record);
+  const templates = useEmailTemplates(def.apiName);
   const [to, setTo] = useState(() => (draft?.to ?? contactPoints(def, record, 'email').slice(0, 1).map((p) => p.value)).join(', '));
   const [cc, setCc] = useState('');
   const [showCc, setShowCc] = useState(false);
@@ -39,11 +44,18 @@ export function EmailComposer({ def, record, draft, onCancelReply }: { def: Obje
   const [body, setBody] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [attachmentIds, setAttachmentIds] = useState<string[]>([]);
-  const [accountId, setAccountId] = useState('');
+  const [accountId, setAccountId] = useState(draft?.accountId ?? '');
+  const [template, setTemplate] = useState<{ id: string; name: string } | null>(null);
+  const [track, setTrack] = useState(true);
   const fileInput = useRef<HTMLInputElement>(null);
   const email = status.data?.email;
+  const inboxes = status.data?.inboxes ?? [];
+  const trackingAllowed = status.data?.emailTracking ?? false;
   const senders = (accounts.data ?? []).filter((a) => a.capabilities.sendEmail);
-  const canSend = !!email && email.mode !== 'log';
+  // Without a mailbox or relay of their own, members of shared inboxes still send from those.
+  const from = accountId || email?.accountId || (email?.mode === 'log' ? (inboxes[0]?.accountId ?? '') : '');
+  const inbox = inboxes.find((i) => i.accountId === from) ?? null;
+  const canSend = !!email && (email.mode !== 'log' || !!inbox);
   const maxBytes = status.data?.attachmentMaxBytes ?? null;
   const existing = (recordFiles.data ?? []).filter((f) => attachmentIds.includes(f.id));
 
@@ -57,11 +69,13 @@ export function EmailComposer({ def, record, draft, onCancelReply }: { def: Obje
         cc: splitAddresses(cc),
         subject: subject.trim(),
         body,
-        accountId: logOnly ? null : accountId || null,
+        accountId: logOnly ? null : from || null,
         inReplyTo: draft?.inReplyTo ?? null,
         files: await Promise.all(files.map(async (f) => ({ fileName: f.name, contentType: f.type || null, data: await readAsDataUrl(f) }))),
         attachmentIds,
         logOnly,
+        ...(trackingAllowed && !logOnly ? { track } : {}),
+        templateId: template?.id ?? null,
       };
       return api.post<SendEmailResult>('/api/email/send', payload);
     },
@@ -71,11 +85,28 @@ export function EmailComposer({ def, record, draft, onCancelReply }: { def: Obje
       setCc('');
       setFiles([]);
       setAttachmentIds([]);
+      setTemplate(null);
       if (draft) onCancelReply();
       await refreshAfterWrite(qc);
       toast.success(t(res.status === 'sent' ? 'composers.email.sent' : 'composers.email.logged'));
     },
   });
+  const fill = useMutation({
+    mutationFn: (tpl: EmailTemplateDTO) =>
+      api.post<RenderedEmailTemplate>(`/api/email-templates/${tpl.id}/render`, { recordId: record.id, to: splitAddresses(to)[0] ?? null }),
+    onSuccess: (rendered, tpl) => {
+      // A reply keeps its subject, so the email stays in the same conversation.
+      if (!draft) setSubject(rendered.subject);
+      setBody(rendered.body);
+      setTemplate({ id: tpl.id, name: tpl.name });
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const pickTemplate = async (tpl: EmailTemplateDTO) => {
+    const written = body.trim() || (!draft && subject.trim());
+    if (written && !(await confirm({ title: t('emailTemplates.picker.replaceTitle'), message: t('emailTemplates.picker.replaceMessage'), confirmLabel: t('emailTemplates.picker.replace') }))) return;
+    fill.mutate(tpl);
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
     send.mutate(!canSend);
@@ -100,15 +131,26 @@ export function EmailComposer({ def, record, draft, onCancelReply }: { def: Obje
       )}
       {email && (
         <div className="text-xs text-slate-500">
-          {senders.length > 1 ? (
+          {senders.length > 1 || inboxes.length > 0 ? (
             <label className="flex items-center gap-2">
               {t('composers.email.from')}
-              <select className="input h-7 w-auto py-0 text-xs" value={accountId || email.accountId || ''} onChange={(e) => setAccountId(e.target.value)}>
-                {senders.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.address ?? a.label}
-                  </option>
-                ))}
+              <select className="input h-7 w-auto min-w-0 py-0 text-xs" value={from} onChange={(e) => setAccountId(e.target.value)}>
+                {email.mode === 'relay' && <option value="">{email.from ?? ''}</option>}
+                {email.mode === 'account' &&
+                  senders.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.address ?? a.label}
+                    </option>
+                  ))}
+                {inboxes.length > 0 && (
+                  <optgroup label={t('composers.email.sharedInboxes')}>
+                    {inboxes.map((i) => (
+                      <option key={i.id} value={i.accountId}>
+                        {i.address ? `${i.name} <${i.address}>` : i.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </label>
           ) : email.mode === 'account' ? (
@@ -139,11 +181,18 @@ export function EmailComposer({ def, record, draft, onCancelReply }: { def: Obje
       </div>
       {showCc && <input className="input" aria-label={t('composers.email.cc')} placeholder={t('composers.email.cc')} value={cc} onChange={(e) => setCc(e.target.value)} />}
       <input className="input" aria-label={t('record.activity.subject')} placeholder={t('record.activity.subject')} maxLength={255} value={subject} onChange={(e) => setSubject(e.target.value)} />
+      {template && (
+        <p className="flex items-center gap-1.5 text-xs text-slate-500">
+          <FileText className="size-3.5 shrink-0" aria-hidden />
+          <span className="min-w-0 truncate">{t('emailTemplates.picker.using', { name: template.name })}</span>
+        </p>
+      )}
       <textarea
         className="input min-h-24"
         aria-label={t('composers.email.message')}
         placeholder={t(canSend ? 'composers.email.messagePlaceholder' : 'composers.email.loggedMessagePlaceholder')}
         value={body}
+        aria-busy={fill.isPending}
         onChange={(e) => setBody(e.target.value)}
       />
       {(files.length > 0 || existing.length > 0) && (
@@ -175,52 +224,107 @@ export function EmailComposer({ def, record, draft, onCancelReply }: { def: Obje
         </ul>
       )}
       <input ref={fileInput} type="file" multiple className="hidden" aria-label={t('composers.email.attachFiles')} onChange={(e) => addFiles(e.target.files)} />
-      <div className="flex items-center justify-between gap-2">
-        <Popover
-          className="w-64"
-          trigger={({ toggle, open }) => (
-            <Button size="sm" variant="ghost" icon={Paperclip} aria-expanded={open} onClick={toggle}>
-              {t('composers.email.attach')}
-            </Button>
-          )}
-        >
-          {(close) => (
-            <div className="py-1">
-              <button
-                type="button"
-                className="flex w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
-                onClick={() => {
-                  close();
-                  fileInput.current?.click();
-                }}
-              >
-                {t('composers.email.fromComputer')}
-              </button>
-              {(recordFiles.data?.length ?? 0) > 0 && (
-                <div className="border-t border-slate-100 pt-1">
-                  <p className="px-3 py-1 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">{t('composers.email.recordFiles')}</p>
-                  {recordFiles.data!.map((f) => {
-                    const on = attachmentIds.includes(f.id);
-                    return (
-                      <button
-                        key={f.id}
-                        type="button"
-                        role="menuitemcheckbox"
-                        aria-checked={on}
-                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-slate-700 hover:bg-slate-50"
-                        onClick={() => setAttachmentIds((prev) => (on ? prev.filter((id) => id !== f.id) : [...prev, f.id]))}
-                      >
-                        <Check className={cx('size-3.5 shrink-0', on ? 'text-indigo-600' : 'invisible')} aria-hidden />
-                        <span className="min-w-0 flex-1 truncate">{f.fileName}</span>
-                      </button>
-                    );
-                  })}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          <Popover
+            className="w-64"
+            trigger={({ toggle, open }) => (
+              <Button size="sm" variant="ghost" icon={Paperclip} aria-expanded={open} onClick={toggle}>
+                {t('composers.email.attach')}
+              </Button>
+            )}
+          >
+            {(close) => (
+              <div className="py-1">
+                <button
+                  type="button"
+                  className="flex w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                  onClick={() => {
+                    close();
+                    fileInput.current?.click();
+                  }}
+                >
+                  {t('composers.email.fromComputer')}
+                </button>
+                {(recordFiles.data?.length ?? 0) > 0 && (
+                  <div className="border-t border-slate-100 pt-1">
+                    <p className="px-3 py-1 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">{t('composers.email.recordFiles')}</p>
+                    {recordFiles.data!.map((f) => {
+                      const on = attachmentIds.includes(f.id);
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          role="menuitemcheckbox"
+                          aria-checked={on}
+                          className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-slate-700 hover:bg-slate-50"
+                          onClick={() => setAttachmentIds((prev) => (on ? prev.filter((id) => id !== f.id) : [...prev, f.id]))}
+                        >
+                          <Check className={cx('size-3.5 shrink-0', on ? 'text-indigo-600' : 'invisible')} aria-hidden />
+                          <span className="min-w-0 flex-1 truncate">{f.fileName}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </Popover>
+          <Popover
+            className="w-72"
+            trigger={({ toggle, open }) => (
+              <Button size="sm" variant="ghost" icon={FileText} aria-expanded={open} loading={fill.isPending} onClick={toggle}>
+                {t('emailTemplates.picker.button')}
+              </Button>
+            )}
+          >
+            {(close) => {
+              const list = templates.data ?? [];
+              const groups = [
+                { label: t('emailTemplates.picker.shared'), items: list.filter((x) => x.shared) },
+                { label: t('emailTemplates.picker.personal'), items: list.filter((x) => !x.shared) },
+              ].filter((g) => g.items.length > 0);
+              return (
+                <div className="py-1">
+                  {templates.isLoading ? (
+                    <div className="flex justify-center py-3">
+                      <Spinner />
+                    </div>
+                  ) : groups.length === 0 ? (
+                    <p className="px-3 py-2 text-sm text-slate-500">{t('emailTemplates.picker.empty')}</p>
+                  ) : (
+                    groups.map((g) => (
+                      <div key={g.label} role="group" aria-label={g.label}>
+                        <p className="px-3 py-1 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">{g.label}</p>
+                        {g.items.map((tpl) => (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            className="flex w-full flex-col px-3 py-1.5 text-left hover:bg-slate-50"
+                            onClick={() => {
+                              close();
+                              void pickTemplate(tpl);
+                            }}
+                          >
+                            <span className="truncate text-sm text-slate-700">{tpl.name}</span>
+                            <span className="truncate text-xs text-slate-400">{tpl.subject}</span>
+                          </button>
+                        ))}
+                      </div>
+                    ))
+                  )}
+                  <div className="mt-1 border-t border-slate-100 pt-1">
+                    <Link to="/settings" className="block px-3 py-1.5 text-xs text-indigo-600 hover:underline">
+                      {t('emailTemplates.picker.manage')}
+                    </Link>
+                  </div>
                 </div>
-              )}
-            </div>
-          )}
-        </Popover>
-        <div className="flex items-center gap-2">
+              );
+            }}
+          </Popover>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {canSend && trackingAllowed && <Toggle checked={track} onChange={setTrack} label={t('composers.email.track')} />}
           {canSend && (
             <Button size="sm" disabled={send.isPending} onClick={() => send.mutate(true)} title={t('composers.email.logOnlyHelp')}>
               {t('composers.email.logOnly')}
@@ -343,7 +447,7 @@ export function CallComposer({ def, record }: { def: ObjectDef; record: CrmRecor
               </option>
             ))}
           </datalist>
-          {telephony?.twilio && (
+          {telephony?.provider && (
             <Button
               variant="primary"
               size="sm"
@@ -359,7 +463,7 @@ export function CallComposer({ def, record }: { def: ObjectDef; record: CrmRecor
         <ErrorBanner error={start.error} />
         {active ? (
           <CallProgress key={active.call.id} initial={active} ownPhone={telephony?.phone ?? null} onClose={() => setActive(null)} />
-        ) : telephony?.twilio && !telephony.ready ? (
+        ) : telephony?.provider && !telephony.ready ? (
           <p className="text-xs text-slate-500">
             {tx('composers.call.addPhone', {
               link: (
@@ -396,12 +500,77 @@ export function CallComposer({ def, record }: { def: ObjectDef; record: CrmRecor
         <input className="input" aria-label={t('record.activity.subject')} placeholder={t('composers.call.subjectPlaceholder')} maxLength={255} value={subject} onChange={(e) => setSubject(e.target.value)} />
         <textarea className="input min-h-16" aria-label={t('record.activity.notes')} placeholder={t('record.activity.whatHappenedPlaceholder')} value={notes} onChange={(e) => setNotes(e.target.value)} />
         <div className="flex justify-end">
-          <Button type="submit" size="sm" variant={telephony?.twilio ? 'secondary' : 'primary'} loading={log.isPending}>
+          <Button type="submit" size="sm" variant={telephony?.provider ? 'secondary' : 'primary'} loading={log.isPending}>
             {t('composers.call.log')}
           </Button>
         </div>
       </form>
     </div>
+  );
+}
+
+// ---------- text messages ----------
+
+/** Sends a text message to one of the record's numbers; it is logged as an SMS activity, and replies are logged too. */
+export function SmsComposer({ def, record }: { def: ObjectDef; record: CrmRecord }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const status = useIntegrationStatus();
+  const phones = contactPoints(def, record, 'phone');
+  const [to, setTo] = useState(() => {
+    const mobile = def.fields.find((f) => f.type === 'phone' && /mobile|cell/i.test(f.apiName));
+    const value = mobile ? record.fields[mobile.apiName] : null;
+    return typeof value === 'string' && value.trim() ? value.trim() : (phones[0]?.value ?? '');
+  });
+  const [body, setBody] = useState('');
+  const number = status.data?.telephony.number;
+  const listId = `sms-phones-${record.id}`;
+  const length = body.replace(/\r\n?/g, '\n').trim().length;
+
+  const send = useMutation({
+    mutationFn: () => api.post<SendSmsResult>('/api/sms', { recordId: record.id, to: to.trim(), body } satisfies SendSmsRequest),
+    onSuccess: async () => {
+      setBody('');
+      await invalidateRecordData(qc);
+      toast.success(t('composers.sms.sent'));
+    },
+  });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    send.mutate();
+  };
+
+  return (
+    <form onSubmit={submit} className="space-y-2" aria-label={t('composers.sms.formLabel')}>
+      <ErrorBanner error={send.error} />
+      <input className="input" aria-label={t('composers.sms.to')} placeholder={t('composers.call.phoneNumber')} list={listId} value={to} onChange={(e) => setTo(e.target.value)} />
+      <datalist id={listId}>
+        {phones.map((p) => (
+          <option key={p.value} value={p.value}>
+            {p.label}
+          </option>
+        ))}
+      </datalist>
+      <textarea
+        className="input min-h-20"
+        aria-label={t('composers.sms.message')}
+        placeholder={t('composers.sms.messagePlaceholder')}
+        maxLength={SMS_MAX_LENGTH}
+        value={body}
+        onChange={(e) => setBody(e.target.value)}
+      />
+      <div className="flex items-center justify-between gap-2">
+        <p className="min-w-0 text-xs text-slate-500">{number && t('composers.sms.from', { number })}</p>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="text-xs text-slate-400 tabular-nums" title={t('composers.sms.lengthHelp')}>
+            {t('composers.sms.length', { count: length, max: SMS_MAX_LENGTH })}
+          </span>
+          <Button type="submit" size="sm" variant="primary" icon={Send} loading={send.isPending} disabled={!to.trim() || !length}>
+            {t('composers.sms.send')}
+          </Button>
+        </div>
+      </div>
+    </form>
   );
 }
 

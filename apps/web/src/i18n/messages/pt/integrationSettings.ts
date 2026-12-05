@@ -46,6 +46,12 @@ export default {
     disconnectTitle: 'Desconectar {account}?',
     disconnectMessage: 'O titoForce deixa de sincronizar esta conta e exclui as credenciais armazenadas. Os e-mails e as reuniões já registrados permanecem nos respectivos registros.',
     disconnected: 'Conta desconectada: {account}',
+    inbox: 'Caixa compartilhada: {name}',
+    inboxManagedAdmin:
+      'Esta caixa de correio é uma caixa compartilhada: os e-mails dela são registrados com as configurações da caixa compartilhada, que você altera em {link}.',
+    inboxSetupLink: 'Configuração › Caixas compartilhadas',
+    inboxManaged:
+      'Esta caixa de correio é uma caixa compartilhada: os e-mails dela são registrados com as configurações da caixa compartilhada, que um administrador altera em Configuração.',
   },
 
   sync: {

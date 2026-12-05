@@ -84,6 +84,8 @@ export interface OutgoingEmail {
   cc: string[];
   subject: string;
   text: string;
+  /** HTML alternative of the text (only tracked emails have one). */
+  html?: string | null;
   messageId: string;
   inReplyTo?: string | null;
   references?: string[];
@@ -101,6 +103,7 @@ export function buildMime(m: OutgoingEmail): Promise<Buffer> {
     cc: m.cc.length ? m.cc : undefined,
     subject: m.subject,
     text: m.text,
+    html: m.html || undefined,
     messageId: m.messageId,
     date: new Date(),
     inReplyTo: m.inReplyTo ?? undefined,

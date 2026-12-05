@@ -738,6 +738,7 @@ const glossary: Record<string, string> = {
   'field.activity.type.label': '種別',
   'picklist.activity.type.Call': '電話',
   'picklist.activity.type.Email': 'メール',
+  'picklist.activity.type.SMS': 'SMS',
   'picklist.activity.type.Meeting': '会議',
   'picklist.activity.type.Task': 'ToDo',
   'picklist.activity.type.Note': 'メモ',

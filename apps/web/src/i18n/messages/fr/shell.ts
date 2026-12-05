@@ -56,6 +56,7 @@ export default {
     workspace: 'Espace de travail',
     agents: 'Agents IA',
     approvals: 'Approbations',
+    sharedInbox: 'Boîte partagée',
     reports: 'Rapports',
     dashboards: 'Tableaux de bord',
     setup: 'Configuration',

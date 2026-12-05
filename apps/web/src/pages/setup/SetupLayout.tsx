@@ -2,6 +2,7 @@ import type { OrganizationInfo } from '@titoforce/shared';
 import {
   Bot,
   Database,
+  FileText,
   FlaskConical,
   History,
   KeyRound,
@@ -9,6 +10,7 @@ import {
   LayoutGrid,
   Lock,
   type LucideIcon,
+  Mails,
   Plug,
   Settings,
   Share2,
@@ -47,7 +49,14 @@ const GROUPS: { label: MessageKey; items: Section[] }[] = [
       { id: 'translations', label: 'setup.nav.translations', icon: Languages, allowed: admin },
     ],
   },
-  { label: 'setup.nav.groups.integrations', items: [{ id: 'integrations', label: 'setup.nav.integrations', icon: Plug, allowed: admin }] },
+  {
+    label: 'setup.nav.groups.integrations',
+    items: [
+      { id: 'integrations', label: 'setup.nav.integrations', icon: Plug, allowed: admin },
+      { id: 'email-templates', label: 'setup.nav.emailTemplates', icon: FileText, allowed: admin },
+      { id: 'shared-inboxes', label: 'setup.nav.sharedInboxes', icon: Mails, allowed: admin },
+    ],
+  },
   {
     label: 'setup.nav.groups.automation',
     items: [

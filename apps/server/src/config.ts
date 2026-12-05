@@ -15,8 +15,27 @@ export interface AiConfig {
   awsIam?: { region: string };
 }
 
+export type TelephonyProviderName = 'twilio' | 'telnyx';
+
+/** Where file contents are kept: in the database, or in an S3 bucket (AWS or S3-compatible storage). */
+export type FileStorageConfig =
+  | { backend: 'database' }
+  | {
+      backend: 's3';
+      bucket: string;
+      region: string;
+      /** Endpoint of S3-compatible storage (MinIO, Cloudflare R2, …); null: Amazon S3 in the region. */
+      endpoint: string | null;
+      /** Address the bucket in the path (endpoint/bucket/key) instead of the host name (bucket.endpoint/key). */
+      forcePathStyle: boolean;
+      /** Prepended to every object key ("" or ending in "/"). */
+      prefix: string;
+      /** Static access keys; null uses the AWS SDK's default credential chain (environment, profile, instance role, …). */
+      credentials: { accessKeyId: string; secretAccessKey: string; sessionToken?: string } | null;
+    };
+
 export interface IntegrationsConfig {
-  /** External base URL of the organization (Twilio webhooks, calendar feed links); see tenancy/urls.ts. */
+  /** External base URL of the organization (telephony webhooks, calendar feed links, tracked email links); see tenancy/urls.ts. */
   publicUrl: string;
   /** External base URL of the server itself: Google and Microsoft redirect to one address for every organization. */
   serverUrl: string;
@@ -31,11 +50,18 @@ export interface IntegrationsConfig {
   google: { clientId: string; clientSecret: string } | null;
   microsoft: { clientId: string; clientSecret: string; tenant: string } | null;
   twilio: { accountSid: string; authToken: string; number: string } | null;
+  /** Telnyx: an API key, the account's id and public key (webhook signatures), a number and the TeXML application that places calls. */
+  telnyx: { apiKey: string; publicKey: string; number: string; accountSid: string; applicationId: string } | null;
+  /** The provider of click-to-call and text messages (TITO_TELEPHONY_PROVIDER picks one when both are configured). */
+  telephonyProvider: TelephonyProviderName | null;
+  /** Text messages through the telephony provider (TITO_SMS=false turns them off). */
+  sms: boolean;
   /** Country calling code assumed for phone numbers written without one, e.g. "1" or "44" (calling). */
   defaultCallingCode: string | null;
   /** Minutes between background mailbox and calendar syncs (0 disables the scheduler). */
   syncIntervalMinutes: number;
   attachmentMaxBytes: number;
+  fileStorage: FileStorageConfig;
   /** Let users connect mail servers and calendar URLs on private networks (local testing only). */
   allowPrivateNetwork: boolean;
 }
@@ -189,6 +215,77 @@ const positive = (value: string | undefined, fallback: number): number => {
   return value !== undefined && value !== '' && Number.isFinite(n) && n >= 0 ? n : fallback;
 };
 
+function telnyxConfig(env: NodeJS.ProcessEnv): IntegrationsConfig['telnyx'] {
+  const apiKey = env.TITO_TELNYX_API_KEY?.trim();
+  const publicKey = env.TITO_TELNYX_PUBLIC_KEY?.trim();
+  const number = env.TITO_TELNYX_NUMBER?.trim();
+  const accountSid = env.TITO_TELNYX_ACCOUNT_SID?.trim();
+  const applicationId = env.TITO_TELNYX_APP_ID?.trim();
+  if (!apiKey && !publicKey && !number && !accountSid && !applicationId) return null;
+  if (!apiKey || !publicKey || !number || !accountSid || !applicationId) {
+    throw new Error('Telnyx needs TITO_TELNYX_API_KEY, TITO_TELNYX_PUBLIC_KEY, TITO_TELNYX_NUMBER, TITO_TELNYX_ACCOUNT_SID and TITO_TELNYX_APP_ID');
+  }
+  // Webhooks are signed with Ed25519; the account's public key is 32 bytes, base64-encoded.
+  if (Buffer.from(publicKey, 'base64').length !== 32) throw new Error('TITO_TELNYX_PUBLIC_KEY is not a base64 Ed25519 public key');
+  // Both ids are part of API paths.
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(accountSid)) throw new Error(`TITO_TELNYX_ACCOUNT_SID is not a Telnyx account id: ${accountSid}`);
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(applicationId)) throw new Error(`TITO_TELNYX_APP_ID is not a TeXML application id: ${applicationId}`);
+  return { apiKey, publicKey, number, accountSid, applicationId };
+}
+
+function telephonyProvider(env: NodeJS.ProcessEnv, configured: Record<TelephonyProviderName, boolean>): TelephonyProviderName | null {
+  const requested = (env.TITO_TELEPHONY_PROVIDER ?? '').trim().toLowerCase();
+  if (!requested) return configured.twilio ? 'twilio' : configured.telnyx ? 'telnyx' : null;
+  if (requested !== 'twilio' && requested !== 'telnyx') throw new Error(`TITO_TELEPHONY_PROVIDER must be twilio or telnyx: ${env.TITO_TELEPHONY_PROVIDER}`);
+  if (!configured[requested]) throw new Error(`TITO_TELEPHONY_PROVIDER is ${requested}, but ${requested === 'twilio' ? 'Twilio' : 'Telnyx'} is not configured`);
+  return requested;
+}
+
+export function resolveFileStorage(env: NodeJS.ProcessEnv): FileStorageConfig {
+  const backend = (env.TITO_FILE_STORAGE ?? '').trim().toLowerCase() || 'database';
+  if (backend === 'database') return { backend };
+  if (backend !== 's3') throw new Error(`TITO_FILE_STORAGE must be database or s3: ${env.TITO_FILE_STORAGE}`);
+  const bucket = env.TITO_S3_BUCKET?.trim() ?? '';
+  if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket)) throw new Error(`TITO_S3_BUCKET is missing or not a valid bucket name: ${bucket}`);
+  const region = env.TITO_S3_REGION?.trim() || env.AWS_REGION?.trim() || env.AWS_DEFAULT_REGION?.trim() || 'us-east-1';
+  // The region is part of the host name and of every signature.
+  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(region)) throw new Error(`TITO_S3_REGION is not a region name: ${region}`);
+  let endpoint: string | null = null;
+  if (env.TITO_S3_ENDPOINT?.trim()) {
+    let url: URL;
+    try {
+      url = new URL(env.TITO_S3_ENDPOINT.trim());
+    } catch {
+      throw new Error(`TITO_S3_ENDPOINT is not a valid URL: ${env.TITO_S3_ENDPOINT}`);
+    }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('TITO_S3_ENDPOINT must be an http(s) URL');
+    endpoint = `${url.origin}${url.pathname}`.replace(/\/+$/, '');
+  }
+  const pathStyle = (env.TITO_S3_FORCE_PATH_STYLE ?? '').trim().toLowerCase();
+  if (pathStyle && pathStyle !== 'true' && pathStyle !== 'false') {
+    throw new Error(`TITO_S3_FORCE_PATH_STYLE must be true or false: ${env.TITO_S3_FORCE_PATH_STYLE}`);
+  }
+  const prefix = (env.TITO_S3_PREFIX ?? '').trim().replace(/^\/+|\/+$/g, '');
+  if (prefix && !/^[A-Za-z0-9!_.*'()/-]+$/.test(prefix)) throw new Error(`TITO_S3_PREFIX may only use letters, digits and !_.*'()/-: ${prefix}`);
+  // URLs drop "." and ".." path segments, so keys containing them could not be addressed.
+  if (prefix.split('/').some((s) => s === '.' || s === '..')) throw new Error(`TITO_S3_PREFIX cannot contain . or .. segments: ${prefix}`);
+  const accessKeyId = env.TITO_S3_ACCESS_KEY_ID?.trim();
+  const secretAccessKey = env.TITO_S3_SECRET_ACCESS_KEY?.trim();
+  const sessionToken = env.TITO_S3_SESSION_TOKEN?.trim();
+  if (!!accessKeyId !== !!secretAccessKey) throw new Error('Set both TITO_S3_ACCESS_KEY_ID and TITO_S3_SECRET_ACCESS_KEY, or neither');
+  if (sessionToken && !accessKeyId) throw new Error('TITO_S3_SESSION_TOKEN needs TITO_S3_ACCESS_KEY_ID and TITO_S3_SECRET_ACCESS_KEY');
+  return {
+    backend: 's3',
+    bucket,
+    region,
+    endpoint,
+    // Buckets of S3-compatible servers are usually addressed in the path.
+    forcePathStyle: pathStyle ? pathStyle === 'true' : !!endpoint,
+    prefix: prefix ? `${prefix}/` : '',
+    credentials: accessKeyId && secretAccessKey ? { accessKeyId, secretAccessKey, ...(sessionToken ? { sessionToken } : {}) } : null,
+  };
+}
+
 export function resolveIntegrationsConfig(env: NodeJS.ProcessEnv, port: number): IntegrationsConfig {
   const google = env.TITO_GOOGLE_CLIENT_ID && env.TITO_GOOGLE_CLIENT_SECRET ? { clientId: env.TITO_GOOGLE_CLIENT_ID, clientSecret: env.TITO_GOOGLE_CLIENT_SECRET } : null;
   const microsoft =
@@ -199,6 +296,7 @@ export function resolveIntegrationsConfig(env: NodeJS.ProcessEnv, port: number):
     env.TITO_TWILIO_ACCOUNT_SID && env.TITO_TWILIO_AUTH_TOKEN && env.TITO_TWILIO_NUMBER
       ? { accountSid: env.TITO_TWILIO_ACCOUNT_SID, authToken: env.TITO_TWILIO_AUTH_TOKEN, number: env.TITO_TWILIO_NUMBER }
       : null;
+  const telnyx = telnyxConfig(env);
   const callingCode = (env.TITO_DEFAULT_CALLING_CODE ?? '').trim().replace(/^\+/, '');
   const serverUrl = (env.TITO_PUBLIC_URL || `http://localhost:${port}`).replace(/\/+$/, '');
   return {
@@ -211,9 +309,13 @@ export function resolveIntegrationsConfig(env: NodeJS.ProcessEnv, port: number):
     google,
     microsoft,
     twilio,
+    telnyx,
+    telephonyProvider: telephonyProvider(env, { twilio: !!twilio, telnyx: !!telnyx }),
+    sms: env.TITO_SMS !== 'false',
     defaultCallingCode: /^\d{1,3}$/.test(callingCode) ? callingCode : null,
     syncIntervalMinutes: positive(env.TITO_SYNC_INTERVAL_MINUTES, 5),
     attachmentMaxBytes: Math.round(positive(env.TITO_ATTACHMENT_MAX_MB, 10) * 1024 * 1024),
+    fileStorage: resolveFileStorage(env),
     allowPrivateNetwork: env.TITO_ALLOW_PRIVATE_NETWORK === 'true',
   };
 }

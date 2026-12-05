@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AccessLevel, MfaEnrollment, MfaStatus, SessionInfo } from '@titoforce/shared';
-import { Bot, Check, KeyRound, Languages, LayoutGrid, RefreshCw, ShieldCheck, ShieldOff, Smartphone, TriangleAlert, UserRound } from 'lucide-react';
+import { Bot, Check, FileText, KeyRound, Languages, LayoutGrid, RefreshCw, ShieldCheck, ShieldOff, Smartphone, TriangleAlert, UserRound } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { ApiError, api } from '../api.ts';
+import { EmailTemplateList } from '../components/EmailTemplates.tsx';
 import { useToast } from '../components/feedback.tsx';
 import { AuthenticatorSetup, CodeField, RecoveryCodes } from '../components/mfa.tsx';
 import { CalendarFeedCard, ConnectedAccountsCard, OAuthReturnNotice, PhoneCard } from '../components/settings/IntegrationSettings.tsx';
@@ -579,6 +580,17 @@ export default function Settings() {
         </p>
       </Card>
       <ConnectedAccountsCard />
+      <Card
+        title={
+          <span className="flex items-center gap-2">
+            <FileText className="size-4 text-slate-400" aria-hidden />
+            {t('emailTemplates.personal.title')}
+          </span>
+        }
+      >
+        <p className="mb-3 text-xs text-slate-500">{t('emailTemplates.personal.help')}</p>
+        <EmailTemplateList shared={false} />
+      </Card>
       <div className="grid grid-cols-1 gap-5 @3xl:grid-cols-2">
         <PhoneCard />
         <CalendarFeedCard />

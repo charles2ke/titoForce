@@ -1,6 +1,6 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, createPublicKey, type KeyObject, timingSafeEqual, verify } from 'node:crypto';
 import { CALL_OUTCOMES, type CallDetails, type CallLogRequest, type CallState, type CallStatus, type CrmRecord, type StartCallRequest } from '@titoforce/shared';
-import type { IntegrationsConfig } from '../config.ts';
+import type { IntegrationsConfig, TelephonyProviderName } from '../config.ts';
 import type { Db } from '../db/database.ts';
 import { matchContacts, normalizePhone } from '../platform/contact-points.ts';
 import type { NotificationService } from '../platform/notifications.ts';
@@ -10,10 +10,12 @@ import type { UserService } from '../platform/users.ts';
 import { AppError, badRequest, forbidden, newId, notFound, nowIso, RateLimiter, truncate } from '../util.ts';
 import { errorMessage, providerJson } from './oauth.ts';
 
-const TWILIO_API = 'https://api.twilio.com/2010-04-01';
+export const TWILIO_API = 'https://api.twilio.com/2010-04-01';
+export const TELNYX_API = 'https://api.telnyx.com/v2';
 const FINAL: CallStatus[] = ['completed', 'busy', 'no-answer', 'failed', 'canceled', 'logged'];
 const FINAL_SQL = FINAL.map((s) => `'${s}'`).join(', ');
-const TWILIO_STATUSES: Record<string, CallStatus> = {
+/** Call states posted by Twilio and by Telnyx TeXML (which uses the same names). */
+const PROVIDER_STATUSES: Record<string, CallStatus> = {
   queued: 'queued',
   initiated: 'queued',
   ringing: 'ringing',
@@ -26,7 +28,10 @@ const TWILIO_STATUSES: Record<string, CallStatus> = {
   canceled: 'canceled',
 };
 
-export type TwilioParams = Record<string, string | undefined>;
+/** Form fields of a provider webhook. */
+export type WebhookParams = Record<string, string | undefined>;
+export type TwilioParams = WebhookParams;
+export type WebhookKind = 'voice' | 'bridge' | 'dial-status' | 'status' | 'sms' | 'sms-status';
 
 /**
  * A dialable E.164 number ("+14155550100"). Numbers without a country code get the default calling code (a national
@@ -50,7 +55,7 @@ export function toE164(raw: string, defaultCode: string | null): string | null {
 }
 
 /** Twilio's request signature: HMAC-SHA1 of the URL followed by the sorted form fields (names and values), base64. */
-export function twilioSignature(authToken: string, url: string, params: TwilioParams): string {
+export function twilioSignature(authToken: string, url: string, params: WebhookParams): string {
   const data =
     url +
     Object.keys(params)
@@ -58,6 +63,31 @@ export function twilioSignature(authToken: string, url: string, params: TwilioPa
       .map((k) => `${k}${params[k] ?? ''}`)
       .join('');
   return createHmac('sha1', authToken).update(data, 'utf8').digest('base64');
+}
+
+/** DER prefix that turns a raw 32-byte Ed25519 public key into an SPKI key. */
+const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
+/** Telnyx webhooks older (or newer) than this are refused, so captured requests cannot be replayed later. */
+export const TELNYX_TOLERANCE_SECONDS = 300;
+
+/** The Ed25519 key Telnyx signs webhooks with (base64 of the raw 32 bytes, as shown in the Telnyx portal). */
+export const telnyxPublicKey = (base64: string): KeyObject =>
+  createPublicKey({ key: Buffer.concat([ED25519_SPKI_PREFIX, Buffer.from(base64, 'base64')]), format: 'der', type: 'spki' });
+
+/**
+ * Telnyx's webhook signature: Ed25519 over `timestamp|body` (the raw request body), in the `telnyx-signature-ed25519`
+ * header, with the Unix time in `telnyx-timestamp`. The URL is not signed.
+ */
+export function telnyxSignatureValid(key: KeyObject, rawBody: string, timestamp: string | undefined, signature: string | undefined, nowMs = Date.now()): boolean {
+  if (!timestamp || !signature || !/^\d{1,12}$/.test(timestamp)) return false;
+  if (Math.abs(nowMs / 1000 - Number(timestamp)) > TELNYX_TOLERANCE_SECONDS) return false;
+  const sig = Buffer.from(signature, 'base64');
+  if (sig.length !== 64) return false;
+  try {
+    return verify(null, Buffer.from(`${timestamp}|${rawBody}`, 'utf8'), key, sig);
+  } catch {
+    return false;
+  }
 }
 
 /** `publicUrl + path`, plus the same URL with the port added (the scheme's default) or removed. */
@@ -85,7 +115,7 @@ interface CallRow {
   record_id: string | null;
   direction: 'inbound' | 'outbound';
   status: CallStatus;
-  provider: 'twilio' | 'manual';
+  provider: TelephonyProviderName | 'manual';
   provider_call_id: string | null;
   from_number: string | null;
   to_number: string | null;
@@ -120,27 +150,46 @@ export interface TelephonyDeps {
   fetchImpl: typeof fetch;
 }
 
-/** Click-to-call and inbound calls through Twilio, and calls logged by hand. */
+/**
+ * Click-to-call and inbound calls through Twilio or Telnyx (TeXML, Telnyx's TwiML-compatible markup), and calls logged
+ * by hand. Calls are placed through the configured provider; calls to either provider's number are answered.
+ */
 export class TelephonyService {
   private d: TelephonyDeps;
   private limiter = new RateLimiter(30, 3_600_000);
+  private telnyxKey: KeyObject | null = null;
 
   constructor(deps: TelephonyDeps) {
     this.d = deps;
   }
 
+  /** A provider is set up (calls and messages to its number are handled). */
   get configured(): boolean {
-    return !!this.d.cfg.twilio;
+    return !!this.d.cfg.twilio || !!this.d.cfg.telnyx;
+  }
+
+  /** The provider that places calls and sends text messages. */
+  get provider(): TelephonyProviderName | null {
+    return this.d.cfg.telephonyProvider;
+  }
+
+  /** Whether webhooks of this provider are handled. */
+  accepts(provider: TelephonyProviderName): boolean {
+    return !!this.d.cfg[provider];
+  }
+
+  /** The provider's phone number. */
+  number(provider: TelephonyProviderName): string | null {
+    return this.d.cfg[provider]?.number ?? null;
   }
 
   e164(raw: string): string | null {
     return toE164(raw, this.d.cfg.defaultCallingCode);
   }
 
-  webhookUrl(kind: 'voice' | 'bridge' | 'dial-status' | 'status', callId?: string, leg?: 'dialed'): string {
-    const url = new URL(`${this.d.cfg.publicUrl}/api/telephony/twilio/${kind}`);
-    if (callId) url.searchParams.set('call', callId);
-    if (leg) url.searchParams.set('leg', leg);
+  webhookUrl(provider: TelephonyProviderName, kind: WebhookKind, query: Record<string, string> = {}): string {
+    const url = new URL(`${this.d.cfg.publicUrl}/api/telephony/${provider}/${kind}`);
+    for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
     return url.toString();
   }
 
@@ -148,7 +197,7 @@ export class TelephonyService {
    * Checks a webhook request's X-Twilio-Signature (`path` includes the query string). Like Twilio's own validators,
    * the URL is also tried with and without its port, since Twilio may sign either form.
    */
-  verify(path: string, params: TwilioParams, signature: string | undefined): boolean {
+  verifyTwilio(path: string, params: WebhookParams, signature: string | undefined): boolean {
     const tw = this.d.cfg.twilio;
     if (!tw || !signature) return false;
     const given = Buffer.from(signature);
@@ -158,13 +207,41 @@ export class TelephonyService {
     });
   }
 
+  /** Checks a Telnyx webhook's Ed25519 signature of its raw body (see `telnyxSignatureValid`). */
+  verifyTelnyx(rawBody: string, timestamp: string | undefined, signature: string | undefined): boolean {
+    const tx = this.d.cfg.telnyx;
+    if (!tx) return false;
+    this.telnyxKey ??= telnyxPublicKey(tx.publicKey);
+    return telnyxSignatureValid(this.telnyxKey, rawBody, timestamp, signature);
+  }
+
   private row(id: string): Promise<CallRow | undefined> {
     return this.d.db.get<CallRow>(`SELECT ${CALL_COLUMNS} FROM calls WHERE id = ?`, [id]);
   }
 
-  private async rowBySid(sid: string | undefined): Promise<CallRow | undefined> {
+  private async rowBySid(provider: TelephonyProviderName, sid: string | undefined): Promise<CallRow | undefined> {
     if (!sid) return undefined;
-    return this.d.db.get<CallRow>(`SELECT ${CALL_COLUMNS} FROM calls WHERE provider = 'twilio' AND provider_call_id = ?`, [sid]);
+    return this.d.db.get<CallRow>(`SELECT ${CALL_COLUMNS} FROM calls WHERE provider = ? AND provider_call_id = ?`, [provider, sid]);
+  }
+
+  /**
+   * The call a webhook names in its URL (`?call=`). Telnyx signs only the body, so its webhooks must also describe that
+   * call: the first one binds the call's Telnyx id (the API does not return it when placing a call), later ones must
+   * carry the same id (or, for the dialed leg, have it as their parent).
+   */
+  private async callFor(provider: TelephonyProviderName, callId: string | undefined, params: WebhookParams, leg?: string): Promise<CallRow | undefined> {
+    const call = callId ? await this.row(callId) : undefined;
+    if (!call || call.provider !== provider) return undefined;
+    if (provider !== 'telnyx') return call;
+    if (leg === 'dialed') {
+      if (!call.provider_call_id) return undefined;
+      return !params.ParentCallSid || params.ParentCallSid === call.provider_call_id ? call : undefined;
+    }
+    const sid = params.CallSid;
+    if (!sid) return undefined;
+    if (call.provider_call_id) return call.provider_call_id === sid ? call : undefined;
+    const { changes } = await this.d.db.run('UPDATE calls SET provider_call_id = ?, updated_at = ? WHERE id = ? AND provider_call_id IS NULL', [sid, nowIso(), call.id]);
+    return changes ? { ...call, provider_call_id: sid } : undefined;
   }
 
   /** A call the user made, or one logged on an activity they can read. */
@@ -180,10 +257,11 @@ export class TelephonyService {
 
   // ---------- click-to-call ----------
 
-  /** Rings the user's own phone; when they answer, Twilio connects them to the number (see `bridge`). */
+  /** Rings the user's own phone; when they answer, the provider connects them to the number (see `bridge`). */
   async start(principal: Principal, input: StartCallRequest): Promise<CallState> {
-    const tw = this.d.cfg.twilio;
-    if (!tw) throw badRequest('Calling is not set up: an administrator has to configure Twilio.');
+    const provider = this.provider;
+    const from = provider ? this.number(provider) : null;
+    if (!provider || !from) throw badRequest('Calling is not set up: an administrator has to configure Twilio or Telnyx.');
     if (principal.type !== 'user' || !principal.userId) throw forbidden('Only users can make calls');
     const userId = principal.userId;
     const user = await this.d.users.getUser(userId);
@@ -200,19 +278,12 @@ export class TelephonyService {
     const now = nowIso();
     await this.d.db.run(
       `INSERT INTO calls (id, activity_id, user_id, record_id, direction, status, provider, provider_call_id, from_number, to_number, duration_seconds, outcome, started_at, ended_at, updated_at)
-       VALUES (?, NULL, ?, ?, 'outbound', 'queued', 'twilio', NULL, ?, ?, NULL, NULL, ?, NULL, ?)`,
-      [id, userId, target.id, tw.number, to, now, now],
+       VALUES (?, NULL, ?, ?, 'outbound', 'queued', ?, NULL, ?, ?, NULL, NULL, ?, NULL, ?)`,
+      [id, userId, target.id, provider, from, to, now, now],
     );
     try {
-      const created = await providerJson<{ sid?: string }>(this.d.fetchImpl, 'twilio', `${TWILIO_API}/Accounts/${encodeURIComponent(tw.accountSid)}/Calls.json`, {
-        method: 'POST',
-        headers: {
-          authorization: `Basic ${Buffer.from(`${tw.accountSid}:${tw.authToken}`).toString('base64')}`,
-          'content-type': 'application/x-www-form-urlencoded',
-        },
-        body: new URLSearchParams({ To: own, From: tw.number, Url: this.webhookUrl('bridge', id), StatusCallback: this.webhookUrl('status', id) }).toString(),
-      });
-      await this.d.db.run('UPDATE calls SET provider_call_id = ?, updated_at = ? WHERE id = ?', [created.sid ?? null, nowIso(), id]);
+      const sid = await this.placeCall(provider, id, own);
+      if (sid) await this.d.db.run('UPDATE calls SET provider_call_id = ?, updated_at = ? WHERE id = ?', [sid, nowIso(), id]);
     } catch (err) {
       await this.d.db.run('DELETE FROM calls WHERE id = ?', [id]);
       throw err;
@@ -220,48 +291,86 @@ export class TelephonyService {
     return this.get(principal, id);
   }
 
+  /** Asks the provider to ring `own`; returns the provider's id of the call when it tells it. */
+  private async placeCall(provider: TelephonyProviderName, callId: string, own: string): Promise<string | null> {
+    if (provider === 'twilio') {
+      const tw = this.d.cfg.twilio!;
+      const created = await providerJson<{ sid?: string }>(this.d.fetchImpl, 'twilio', `${TWILIO_API}/Accounts/${encodeURIComponent(tw.accountSid)}/Calls.json`, {
+        method: 'POST',
+        headers: {
+          authorization: `Basic ${Buffer.from(`${tw.accountSid}:${tw.authToken}`).toString('base64')}`,
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          To: own,
+          From: tw.number,
+          Url: this.webhookUrl('twilio', 'bridge', { call: callId }),
+          StatusCallback: this.webhookUrl('twilio', 'status', { call: callId }),
+        }).toString(),
+      });
+      return created.sid ?? null;
+    }
+    const tx = this.d.cfg.telnyx!;
+    // The response has no call id: it arrives with the call's first webhook (see `callFor`).
+    await providerJson(this.d.fetchImpl, 'telnyx', `${TELNYX_API}/texml/Accounts/${encodeURIComponent(tx.accountSid)}/Calls`, {
+      method: 'POST',
+      token: tx.apiKey,
+      json: {
+        ApplicationSid: tx.applicationId,
+        To: own,
+        From: tx.number,
+        Url: this.webhookUrl('telnyx', 'bridge', { call: callId }),
+        UrlMethod: 'POST',
+        StatusCallback: this.webhookUrl('telnyx', 'status', { call: callId }),
+        StatusCallbackMethod: 'POST',
+        StatusCallbackEvent: 'completed',
+      },
+    });
+    return null;
+  }
+
   /**
-   * The user's phone was answered. Twilio cannot tell a person from voicemail, so the user first presses 1 (the
+   * The user's phone was answered. The provider cannot tell a person from voicemail, so the user first presses 1 (the
    * <Gather> posts back here with `Digits`); only then is the call logged and the other party dialed.
    */
-  async bridge(callId: string | undefined, digits: string | undefined): Promise<string> {
-    const tw = this.d.cfg.twilio;
-    const call = callId ? await this.row(callId) : undefined;
-    if (!tw || !call || call.direction !== 'outbound' || !call.to_number || call.status !== 'queued') return HANG_UP;
-    if (digits !== '1') {
+  async bridge(provider: TelephonyProviderName, callId: string | undefined, params: WebhookParams): Promise<string> {
+    const number = this.number(provider);
+    const call = await this.callFor(provider, callId, params);
+    if (!number || !call || call.direction !== 'outbound' || !call.to_number || call.status !== 'queued') return HANG_UP;
+    if (params.Digits !== '1') {
       return twiml(
-        `<Gather input="dtmf" numDigits="1" timeout="10" action="${xml(this.webhookUrl('bridge', call.id))}"><Say>Press 1 to connect your call.</Say></Gather>` +
+        `<Gather input="dtmf" numDigits="1" timeout="10" action="${xml(this.webhookUrl(provider, 'bridge', { call: call.id }))}"><Say>Press 1 to connect your call.</Say></Gather>` +
           '<Say>The call was not connected. Goodbye.</Say><Hangup/>',
       );
     }
     const { changes } = await this.d.db.run("UPDATE calls SET status = 'ringing', updated_at = ? WHERE id = ? AND status = 'queued'", [nowIso(), call.id]);
     if (!changes) return HANG_UP;
     await this.logActivity(call);
-    return this.dial(call.id, call.to_number, `callerId="${xml(tw.number)}" timeout="30"`);
+    return this.dial(provider, call.id, call.to_number, `callerId="${xml(number)}" timeout="30"`);
   }
 
   /**
    * Connects the call to `number`. The dialed leg reports when it is answered and when it ends; `dialStatus` reports
    * the end as well, and whichever arrives first settles the call.
    */
-  private dial(callId: string, number: string, attributes: string): string {
+  private dial(provider: TelephonyProviderName, callId: string, number: string, attributes: string): string {
     return twiml(
-      `<Dial ${attributes} action="${xml(this.webhookUrl('dial-status', callId))}">` +
-        `<Number statusCallbackEvent="answered completed" statusCallback="${xml(this.webhookUrl('status', callId, 'dialed'))}">${xml(number)}</Number></Dial>`,
+      `<Dial ${attributes} action="${xml(this.webhookUrl(provider, 'dial-status', { call: callId }))}">` +
+        `<Number statusCallbackEvent="answered completed" statusCallback="${xml(this.webhookUrl(provider, 'status', { call: callId, leg: 'dialed' }))}">${xml(number)}</Number></Dial>`,
     );
   }
 
   // ---------- inbound calls ----------
 
-  /** A call to the Twilio number: forwarded to the phone of the caller's record owner (or the default owner). */
-  async voice(params: TwilioParams): Promise<string> {
-    if (!this.d.cfg.twilio) return HANG_UP;
-    const existing = await this.rowBySid(params.CallSid);
+  /** A call to the provider's number: forwarded to the phone of the caller's record owner (or the default owner). */
+  async voice(provider: TelephonyProviderName, params: WebhookParams): Promise<string> {
+    if (!this.accepts(provider)) return HANG_UP;
+    const existing = await this.rowBySid(provider, params.CallSid);
     if (existing) {
       // A repeated webhook for the same call.
       const user = existing.user_id ? await this.d.users.getUser(existing.user_id) : undefined;
       const phone = existing.status === 'ringing' && user?.phone ? this.e164(user.phone) : null;
-      return phone ? this.dial(existing.id, phone, 'answerOnBridge="true" timeout="25"') : UNAVAILABLE;
+      return phone ? this.dial(provider, existing.id, phone, 'answerOnBridge="true" timeout="25"') : UNAVAILABLE;
     }
     const caller = params.From && params.From !== 'anonymous' ? (this.e164(params.From) ?? params.From) : null;
     const key = caller ? normalizePhone(caller) : null;
@@ -284,8 +393,8 @@ export class TelephonyService {
     const now = nowIso();
     await this.d.db.run(
       `INSERT INTO calls (id, activity_id, user_id, record_id, direction, status, provider, provider_call_id, from_number, to_number, duration_seconds, outcome, started_at, ended_at, updated_at)
-       VALUES (?, NULL, ?, ?, 'inbound', 'ringing', 'twilio', ?, ?, ?, NULL, NULL, ?, NULL, ?)`,
-      [id, userId, match?.recordId ?? null, params.CallSid ?? null, caller, params.To ?? null, now, now],
+       VALUES (?, NULL, ?, ?, 'inbound', 'ringing', ?, ?, ?, ?, NULL, NULL, ?, NULL, ?)`,
+      [id, userId, match?.recordId ?? null, provider, params.CallSid ?? null, caller, params.To ?? null, now, now],
     );
     const call = (await this.row(id))!;
     await this.logActivity(call);
@@ -294,18 +403,23 @@ export class TelephonyService {
       return UNAVAILABLE;
     }
     // No callerId: the user sees the caller's number.
-    return this.dial(id, phone, 'answerOnBridge="true" timeout="25"');
+    return this.dial(provider, id, phone, 'answerOnBridge="true" timeout="25"');
   }
 
   // ---------- call progress ----------
 
   /** The forwarded or bridged leg ended (<Dial action>). */
-  async dialStatus(callId: string | undefined, params: TwilioParams): Promise<string> {
-    const call = callId ? await this.row(callId) : undefined;
+  async dialStatus(provider: TelephonyProviderName, callId: string | undefined, params: WebhookParams): Promise<string> {
+    const call = await this.callFor(provider, callId, params);
     if (!call) return HANG_UP;
-    const dialStatus = params.DialCallStatus ?? '';
+    const dialStatus = params.DialCallStatus;
+    if (!dialStatus) {
+      // No outcome given: the dialed leg's status callbacks settle the call.
+      const fresh = (await this.row(call.id))!;
+      return fresh.direction === 'inbound' && fresh.status !== 'in-progress' && fresh.status !== 'completed' ? UNAVAILABLE : HANG_UP;
+    }
     const answered = dialStatus === 'completed' || dialStatus === 'answered';
-    await this.endDialed(call, answered ? 'completed' : (TWILIO_STATUSES[dialStatus] ?? 'failed'), params.DialCallDuration);
+    await this.endDialed(call, answered ? 'completed' : (PROVIDER_STATUSES[dialStatus] ?? 'failed'), params.DialCallDuration);
     return call.direction === 'inbound' && !answered ? UNAVAILABLE : HANG_UP;
   }
 
@@ -316,10 +430,10 @@ export class TelephonyService {
   }
 
   /** Status callbacks: the dialed party answered or hung up, or the whole call ended (also before reaching <Dial>). */
-  async status(callId: string | undefined, leg: string | undefined, params: TwilioParams): Promise<void> {
-    const call = callId ? await this.row(callId) : await this.rowBySid(params.CallSid);
+  async status(provider: TelephonyProviderName, callId: string | undefined, leg: string | undefined, params: WebhookParams): Promise<void> {
+    const call = callId ? await this.callFor(provider, callId, params, leg) : await this.rowBySid(provider, params.CallSid);
     if (!call) return;
-    const status = TWILIO_STATUSES[params.CallStatus ?? ''];
+    const status = PROVIDER_STATUSES[params.CallStatus ?? ''];
     if (leg === 'dialed') {
       if (status === 'in-progress') await this.d.db.run("UPDATE calls SET status = 'in-progress', updated_at = ? WHERE id = ? AND status = 'ringing'", [nowIso(), call.id]);
       else if (status && FINAL.includes(status) && !FINAL.includes(call.status)) await this.endDialed(call, status, params.CallDuration);

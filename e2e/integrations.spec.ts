@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
-import { calendarFile, EMAIL_FROM, GOOGLE_CLIENT_ID, mailHeaders, MICROSOFT_CLIENT_ID, serveCalendar, startSmtpRelay, TWILIO, twilioSignature } from './fakes.ts';
-import { email, signIn, snap } from './helpers.ts';
+import { calendarFile, EMAIL_FROM, GOOGLE_CLIENT_ID, mailHeaders, mailText, MICROSOFT_CLIENT_ID, serveCalendar, SMTP_PORT, startImapServer, startSmtpRelay, TWILIO, twilioSignature } from './fakes.ts';
+import { email, signIn, signInRequest, snap } from './helpers.ts';
 
 interface Contact {
   id: string;
@@ -49,6 +49,23 @@ async function closedPort(): Promise<number> {
   const { port } = server.address() as { port: number };
   await new Promise((resolve) => server.close(resolve));
   return port;
+}
+
+/** A plain-text email as a mail server stores it, with its Message-ID. */
+function rawEmail(m: { from: string; to: string; subject: string; text: string; date: Date }): { id: string; raw: string } {
+  const id = `<${Date.now().toString(36)}.${serial++}@mail.globex-e2e.example>`;
+  const raw = [
+    `Message-ID: ${id}`,
+    `Date: ${m.date.toUTCString()}`,
+    `From: ${m.from}`,
+    `To: ${m.to}`,
+    `Subject: ${m.subject}`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=utf-8',
+    '',
+    m.text,
+  ].join('\n');
+  return { id, raw };
 }
 
 test('sends an email with an attachment through the mail relay and replies in the same thread', async ({ page }) => {
@@ -347,5 +364,208 @@ test('shows administrators how the integrations are set up', async ({ page, base
   await expect(page.getByLabel('Google redirect URI', { exact: true })).toHaveValue(`${baseURL}/api/integrations/oauth/google/callback`);
   await expect(page.getByLabel('Microsoft redirect URI', { exact: true })).toHaveValue(`${baseURL}/api/integrations/oauth/microsoft/callback`);
   await expect(page.getByLabel('Twilio voice webhook', { exact: true })).toHaveValue(`${baseURL}/api/telephony/twilio/voice`);
+  await expect(page.getByLabel('Twilio messaging webhook', { exact: true })).toHaveValue(`${baseURL}/api/telephony/twilio/sms`);
+  await expect(page.getByText('New files are stored in the database.')).toBeVisible();
   await snap(page, '21-setup-integrations');
+});
+
+test('logs a text message from a customer on their record, and offers to text back', async ({ page, request, baseURL }) => {
+  await signIn(page, 'maria');
+  const number = `+1917555${String(Date.now() % 10_000).padStart(4, '0')}`;
+  const ana = await createContact(page, 'Ana', 'Lima', { phone: number });
+  const url = `${baseURL}/api/telephony/twilio/sms`;
+  const text = { AccountSid: TWILIO.accountSid, MessageSid: `SM${Date.now()}e2e`, From: number, To: TWILIO.number, Body: 'Running 10 minutes late, sorry! Ana', NumMedia: '0' };
+
+  // Requests that do not carry Twilio's signature are refused.
+  const forged = await request.post(url, { form: text, headers: { 'x-twilio-signature': 'forged' } });
+  expect(forged.status()).toBe(403);
+  // Ana texts the company number: the text is logged on her record, which Maria owns, and Maria is told.
+  expect(await twilioWebhook(request, url, text)).toContain('<Response/>');
+
+  await page.goto(`/r/${ana.id}`);
+  const received = timelineItem(page, 'History', `Text from ${ana.name}`);
+  await expect(received).toContainText(`From ${number}`);
+  await expect(received.getByText('Received', { exact: true })).toBeVisible();
+  await expect(received).toContainText('Running 10 minutes late, sorry! Ana');
+  await page.getByRole('button', { name: /^Notifications \(\d+ unread\)$/ }).click();
+  await expect(page.getByRole('button').filter({ hasText: `Text from ${ana.name}` })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // The answer is written but not sent: the test server has no Twilio account to send it with.
+  await page.getByRole('radio', { name: 'SMS', exact: true }).click();
+  const composer = page.getByRole('form', { name: 'Send a text message' });
+  await expect(composer.getByLabel('To', { exact: true })).toHaveValue(number);
+  await expect(composer.getByText(`Sent from ${TWILIO.number}; replies are logged here.`)).toBeVisible();
+  await composer.getByLabel('Message', { exact: true }).fill('No problem, see you soon!');
+  await expect(composer.getByText('25/1,600')).toBeVisible();
+  await expect(composer.getByRole('button', { name: 'Send text' })).toBeEnabled();
+  await snap(page, '65-text-message');
+});
+
+test('writes an email from an organization template and shows when it is opened and clicked', async ({ page, request }) => {
+  const relay = await startSmtpRelay();
+  const name = `Pilot follow-up ${Date.now().toString(36)}`;
+  try {
+    // An administrator allows tracking, and writes a template for contacts.
+    await signIn(page, 'admin');
+    await page.goto('/setup/integrations');
+    const allow = page.getByRole('switch', { name: 'Allow open and click tracking' });
+    await expect(allow).toHaveAttribute('aria-checked', 'false');
+    await allow.click();
+    await expect(page.getByText('Email tracking turned on')).toBeVisible();
+    await expect(allow).toHaveAttribute('aria-checked', 'true');
+
+    await page.getByRole('navigation', { name: 'Setup' }).getByRole('link', { name: 'Email Templates' }).click();
+    await expect(page.getByRole('heading', { name: 'Email templates', level: 1 })).toBeVisible();
+    await page.getByRole('button', { name: 'New template' }).click();
+    const dialog = page.getByRole('dialog', { name: 'New organization template' });
+    await dialog.getByLabel('Name').fill(name);
+    await dialog.getByLabel('For', { exact: true }).selectOption({ label: 'Contact' });
+    await dialog.getByLabel('Subject').fill('Your pilot, {{ recipient.first_name }}');
+    await dialog.getByLabel('Message', { exact: true }).fill('Hi {{ recipient.first_name }},\n\nThe pilot plan is ready: https://northwind-e2e.example/pilot-plan\n\nBest,\n{{ user.name }}');
+    await snap(page, '66-email-template');
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText(`Template ${name} saved`)).toBeVisible();
+    await expect(page.getByRole('list', { name: 'Organization templates' })).toContainText(name);
+
+    // Maria writes to a contact from the template: its placeholders are filled in for the record and the recipient.
+    await signIn(page, 'maria');
+    const ines = await createContact(page, 'Ines', 'Moreau');
+    await page.goto(`/r/${ines.id}`);
+    await page.getByRole('radio', { name: 'Email' }).click();
+    const form = page.getByRole('form', { name: 'Email', exact: true });
+    await form.getByRole('button', { name: 'Templates' }).click();
+    await page.getByRole('group', { name: 'Organization' }).getByRole('button', { name }).click();
+    await expect(form.getByText(`From the template ${name}`)).toBeVisible();
+    await expect(form.getByLabel('Subject', { exact: true })).toHaveValue('Your pilot, Ines');
+    await expect(form.getByLabel('Message', { exact: true })).toHaveValue('Hi Ines,\n\nThe pilot plan is ready: https://northwind-e2e.example/pilot-plan\n\nBest,\nMaria Garcia');
+    await expect(form.getByRole('switch', { name: 'Track opens and clicks' })).toHaveAttribute('aria-checked', 'true');
+    await snap(page, '67-email-from-template');
+    await form.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(page.getByText('Email sent', { exact: true })).toBeVisible();
+
+    // Ines's mail app loads the tracking image, and she clicks the link, which goes through titoForce.
+    expect(relay.messages).toHaveLength(1);
+    const html = mailText(relay.messages[0]!.data);
+    const pixel = /https?:\/\/[^\s"]+\/api\/t\/o\/[\w-]+/.exec(html)?.[0];
+    const link = /https?:\/\/[^\s"]+\/api\/t\/c\/[\w-]+/.exec(html)?.[0];
+    expect(pixel, 'tracking image').toBeTruthy();
+    expect(link, 'tracked link').toBeTruthy();
+    const image = await request.get(pixel!);
+    expect(image.headers()['content-type']).toBe('image/gif');
+    const click = await request.get(link!, { maxRedirects: 0 });
+    expect(click.status()).toBe(302);
+    expect(click.headers().location).toBe('https://northwind-e2e.example/pilot-plan');
+
+    await page.reload();
+    const sent = timelineItem(page, 'History', 'Your pilot, Ines');
+    await expect(sent).toContainText('Opened once');
+    await expect(sent).toContainText('1 click');
+    await sent.getByText('Clicked links').click();
+    await expect(sent).toContainText('https://northwind-e2e.example/pilot-plan');
+    await sent.scrollIntoViewIfNeeded();
+    await snap(page, '68-email-tracking');
+  } finally {
+    await relay.close();
+    await signInRequest(request, 'admin');
+    expect((await request.put('/api/integrations/settings', { data: { emailTracking: false } })).ok()).toBe(true);
+    const templates = (await (await request.get('/api/email-templates')).json()) as { id: string; name: string }[];
+    for (const tpl of templates.filter((x) => x.name === name)) expect((await request.delete(`/api/email-templates/${tpl.id}`)).ok()).toBe(true);
+  }
+});
+
+test('turns the support mailbox into a shared inbox that the team answers from', async ({ page, request }) => {
+  const address = `support.${Date.now().toString(36)}@titoforce.example`;
+  const password = 'mailbox-app-password';
+  const inbox = 'Customer Support';
+  const relay = await startSmtpRelay();
+  const mailbox = await startImapServer(address, password);
+  try {
+    await signIn(page, 'maria');
+    const nadia = await createContact(page, 'Nadia', 'Petrova');
+    const pat = { name: 'Pat Quinn', email: `pat.quinn.${Date.now().toString(36)}@globex-e2e.example` };
+    const hourAgo = new Date(Date.now() - 3_600_000);
+    const fromPat = rawEmail({
+      from: `${pat.name} <${pat.email}>`,
+      to: address,
+      subject: 'Printer keeps jamming',
+      text: 'Hello,\n\nSince the update our printer jams on every second page. Can you help?\n\nPat',
+      date: hourAgo,
+    });
+    mailbox.deliver('INBOX', fromPat.raw, hourAgo);
+    const fromNadia = rawEmail({ from: `${nadia.name} <${nadia.email}>`, to: address, subject: 'March invoice', text: 'Hi, could you send the March invoice again?\n\nNadia', date: hourAgo });
+    mailbox.deliver('INBOX', fromNadia.raw, hourAgo);
+
+    // An administrator connects the support mailbox as their own, then makes it a shared inbox owned by Sofia.
+    await signIn(page, 'admin');
+    const connect = await page.request.post('/api/integrations/imap', {
+      data: { address, password, imapHost: '127.0.0.1', imapPort: mailbox.port, imapSecure: false, smtpHost: '127.0.0.1', smtpPort: SMTP_PORT, smtpSecure: false },
+    });
+    expect(connect.status(), 'connect the support mailbox').toBe(201);
+    const { id: accountId } = (await connect.json()) as { id: string };
+    await page.goto('/setup');
+    await page.getByRole('navigation', { name: 'Setup' }).getByRole('link', { name: 'Shared Inboxes' }).click();
+    await expect(page.getByRole('heading', { name: 'Shared inboxes', level: 1 })).toBeVisible();
+    await page.getByRole('button', { name: 'New shared inbox' }).click();
+    const dialog = page.getByRole('dialog', { name: 'New shared inbox' });
+    await dialog.getByLabel('Mailbox').selectOption(accountId);
+    await dialog.getByLabel('Name').fill(inbox);
+    await expect(dialog.getByLabel('Email from unknown senders')).toHaveValue('case');
+    await dialog.getByLabel('Owner').selectOption({ label: 'Sofia Rossi' });
+    await dialog.getByRole('checkbox', { name: /^Maria Garcia/ }).check();
+    await snap(page, '69-new-shared-inbox');
+    await dialog.getByRole('button', { name: 'Create inbox' }).click();
+    await expect(page.getByText(`Shared inbox ${inbox} created`)).toBeVisible();
+    await expect(page.getByRole('list', { name: 'Shared inboxes' }).getByRole('listitem', { name: inbox })).toContainText(
+      'Owner: Sofia Rossi · unknown senders create cases · 2 people',
+    );
+
+    // The mailbox is read again as Sofia: Nadia's email joins her record, and Pat, whom nobody knows, gets a case.
+    await signIn(page, 'maria');
+    await expect
+      .poll(async () => ((await (await page.request.get('/api/inbox/conversations')).json()) as unknown[]).length, { message: 'conversations synced', timeout: 20_000 })
+      .toBe(2);
+    await page.goto('/');
+    await page.getByRole('link', { name: 'Shared Inbox', exact: true }).click();
+    await expect(page).toHaveURL(/\/inbox$/);
+    const list = page.getByRole('list', { name: 'Conversations' });
+    await expect(list.getByRole('listitem')).toHaveCount(2);
+    await expect(list.getByRole('link', { name: new RegExp(nadia.name) })).toContainText('March invoice');
+    await list.getByRole('link', { name: new RegExp(pat.name) }).click();
+    const conversation = page.getByRole('region', { name: 'Conversation' });
+    await expect(conversation.getByRole('heading', { name: 'Printer keeps jamming' })).toBeVisible();
+    await expect(conversation.getByRole('article', { name: `Email from ${pat.name}` })).toContainText('our printer jams on every second page');
+    await expect(conversation.getByText('Logged on')).toContainText('Logged on Printer keeps jamming');
+
+    await conversation.getByRole('button', { name: 'Assign to me' }).click();
+    await expect(page.getByText('Assigned to Maria Garcia')).toBeVisible();
+    const reply = conversation.getByRole('form', { name: 'Reply' });
+    await expect(reply).toContainText(`From ${address} to ${pat.email}`);
+    await reply.getByRole('textbox', { name: 'Reply' }).fill('Hi Pat,\n\nSorry about that: the 2.1 driver fixes the jams. Let us know if it happens again.\n\nMaria');
+    await snap(page, '70-shared-inbox');
+    await reply.getByRole('button', { name: 'Send and mark done' }).click();
+    await expect(page.getByText('Reply sent and marked done')).toBeVisible();
+    await expect(conversation.getByRole('article', { name: `Email from Maria Garcia` })).toContainText('the 2.1 driver fixes the jams');
+    await expect(list.getByRole('link', { name: new RegExp(pat.name) })).toHaveCount(0);
+
+    // The reply goes out from the inbox's address, in Pat's thread, and is filed in the mailbox's Sent folder.
+    const sent = relay.messages.find((m) => m.to.includes(pat.email));
+    expect(sent?.from).toBe(address);
+    const headers = mailHeaders(sent!.data);
+    expect(headers.get('subject')).toBe('Re: Printer keeps jamming');
+    expect(headers.get('in-reply-to')).toBe(fromPat.id);
+    await expect.poll(() => mailbox.messages('Sent').length, { message: 'copy in Sent' }).toBe(1);
+  } finally {
+    await mailbox.close();
+    await relay.close();
+    await signInRequest(request, 'admin');
+    const inboxes = (await (await request.get('/api/setup/inboxes')).json()) as { id: string; address: string | null }[];
+    for (const i of inboxes.filter((x) => x.address === address)) expect((await request.delete(`/api/setup/inboxes/${i.id}`)).ok()).toBe(true);
+    // The mailbox went back to Sofia as a personal one (or is still the administrator's, if no inbox was made).
+    for (const user of ['admin', 'sofia']) {
+      await signInRequest(request, user);
+      const accounts = (await (await request.get('/api/integrations/accounts')).json()) as { id: string; address: string | null }[];
+      for (const a of accounts.filter((x) => x.address === address)) expect((await request.delete(`/api/integrations/accounts/${a.id}`)).ok()).toBe(true);
+    }
+  }
 });

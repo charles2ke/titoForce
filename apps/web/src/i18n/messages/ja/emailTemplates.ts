@@ -1,0 +1,51 @@
+import type { Translation } from '../../index.ts';
+
+export default {
+  form: 'メールテンプレート',
+  new: '新規テンプレート',
+  newShared: '組織の新規テンプレート',
+  newPersonal: '個人用の新規テンプレート',
+  editTitle: '{name}の編集',
+  edit: '{name}を編集',
+  delete: '{name}を削除',
+  deleteTitle: '「{name}」を削除しますか？',
+  deleteMessage: 'このテンプレートからメールを作成できなくなります。作成済みのメールは変更されません。',
+  saved: 'テンプレート「{name}」を保存しました',
+  deleted: 'テンプレート「{name}」を削除しました',
+  object: '対象',
+  objectHelp: '対象のレコードでテンプレートを選択でき、その項目を使用できます。',
+  anyObject: 'すべてのレコード',
+  placeholders: 'プレースホルダーは、テンプレートを選択したときに値に置き換えられます：',
+  placeholderRecord: 'レコードの項目',
+  placeholderRelated: '参照先のレコードの項目（この例では取引先）',
+  placeholderRecipient: 'メールの宛先の取引先責任者またはリード',
+  placeholderPeople: 'レコードの所有者と、送信者であるあなた',
+  placeholderHidden: '送信者に参照権限がない項目は空欄のままになります。',
+  emptyShared: '組織のテンプレートはまだありません',
+  emptyPersonal: '個人用テンプレートはまだありません',
+  emptyHelp: 'テンプレートは、レコードの項目を使ってメールの件名と本文を入力します。',
+  listShared: '組織のテンプレート',
+  listPersonal: 'あなたのテンプレート',
+
+  setup: {
+    title: 'メールテンプレート',
+    subtitle: '全員がメールの作成に使用できるテンプレートです。各ユーザーは、個人設定で自分用のテンプレートも管理できます。',
+  },
+  personal: {
+    title: 'あなたのメールテンプレート',
+    help: 'これらのテンプレートは、あなただけが表示・使用できます。組織のテンプレートも利用できます。',
+  },
+
+  picker: {
+    button: 'テンプレート',
+    shared: '組織',
+    personal: '個人用',
+    empty: 'このレコードで使用できるテンプレートはまだありません。',
+    manage: 'テンプレートを管理',
+    loading: 'テンプレートを適用中…',
+    replaceTitle: '下書きを置き換えますか？',
+    replaceMessage: '入力済みの件名と本文が、テンプレートの内容に置き換えられます。',
+    replace: '置き換える',
+    using: 'テンプレート「{name}」を使用中',
+  },
+} satisfies Translation['emailTemplates'];

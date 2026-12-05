@@ -20,6 +20,8 @@ export default {
     apps: 'アプリ',
     translations: '翻訳',
     integrations: 'メール・カレンダー・電話',
+    emailTemplates: 'メールテンプレート',
+    sharedInboxes: '共有受信トレイ',
     automations: '自動化',
     approvalProcesses: '承認プロセス',
     runs: '実行履歴',

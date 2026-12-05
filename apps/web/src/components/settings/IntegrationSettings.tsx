@@ -2,7 +2,7 @@ import type { ConnectedAccountDTO, ImapAccountRequest, IntegrationProvider, Sync
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, CalendarSync, CircleAlert, Ellipsis, Inbox, type LucideIcon, Mail, Pencil, Phone, Plug, RefreshCw, Trash2, X } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../api.ts';
 import { type MessageKey, t, tx } from '../../i18n/index.ts';
 import { formatDateTime, relativeTime } from '../../lib/format.ts';
@@ -147,6 +147,7 @@ function AccountRow({ account, sending, onEdit, onReconnect }: { account: Connec
             <Badge color="gray">{t('integrationSettings.account.status.waiting')}</Badge>
           ) : null}
           {sending && <Badge color="green">{t('integrationSettings.account.status.sending')}</Badge>}
+          {account.inbox && <Badge color="purple">{t('integrationSettings.account.inbox', { name: account.inbox.name })}</Badge>}
         </div>
         <p className="truncate text-xs text-slate-500">
           {providerLabel(account.provider)}
@@ -159,6 +160,19 @@ function AccountRow({ account, sending, onEdit, onReconnect }: { account: Connec
           )}
         </p>
         {account.lastError && <p className="text-xs break-words text-rose-700">{account.lastError}</p>}
+        {account.inbox ? (
+          <p className="text-xs text-slate-500">
+            {perms.isAdmin
+              ? tx('integrationSettings.account.inboxManagedAdmin', {
+                  link: (
+                    <Link to="/setup/shared-inboxes" className="font-medium text-indigo-600 hover:underline">
+                      {t('integrationSettings.account.inboxSetupLink')}
+                    </Link>
+                  ),
+                })
+              : t('integrationSettings.account.inboxManaged')}
+          </p>
+        ) : (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-0.5">
           {account.capabilities.syncEmail && (
             <Toggle
@@ -194,6 +208,7 @@ function AccountRow({ account, sending, onEdit, onReconnect }: { account: Connec
             </label>
           )}
         </div>
+        )}
       </div>
       <div className="flex items-center gap-1">
         {oauth && account.status === 'error' ? (
@@ -243,16 +258,18 @@ function AccountRow({ account, sending, onEdit, onReconnect }: { account: Connec
                   {t('integrationSettings.account.signInAgain')}
                 </MenuItem>
               )}
-              <MenuItem
-                icon={Trash2}
-                danger
-                onClick={() => {
-                  close();
-                  void disconnect();
-                }}
-              >
-                {t('integrationSettings.account.disconnect')}
-              </MenuItem>
+              {!account.inbox && (
+                <MenuItem
+                  icon={Trash2}
+                  danger
+                  onClick={() => {
+                    close();
+                    void disconnect();
+                  }}
+                >
+                  {t('integrationSettings.account.disconnect')}
+                </MenuItem>
+              )}
             </div>
           )}
         </Popover>
@@ -580,7 +597,7 @@ export function PhoneCard() {
           <input id="my-phone" className="input" type="tel" autoComplete="tel" maxLength={40} value={phone} onChange={(e) => setPhone(e.target.value)} />
         </FormField>
         <p className="text-xs text-slate-500">
-          {telephony?.twilio
+          {telephony?.provider
             ? telephony.number !== null
               ? t('integrationSettings.phone.twilio', { number: telephony.number })
               : t('integrationSettings.phone.twilioNoNumber')

@@ -10,6 +10,8 @@ import { aiRoutes } from './routes/ai.ts';
 import { analyticsRoutes } from './routes/analytics.ts';
 import { authRoutes } from './routes/auth.ts';
 import { automationRoutes } from './routes/automation.ts';
+import { emailToolRoutes } from './routes/email-tools.ts';
+import { inboxRoutes } from './routes/inboxes.ts';
 import { sessionCookieName } from './routes/http.ts';
 import { integrationRoutes } from './routes/integrations.ts';
 import { layoutRoutes } from './routes/layouts.ts';
@@ -87,10 +89,12 @@ export async function buildApp(target: Platform | Services, opts: AppOptions = {
   app.decorateRequest('tenant', null);
   app.decorateRequest('tenantContext', null);
   app.decorateRequest('tenantSource', null);
+  app.decorateRequest('rawBody', null);
 
   // JSON bodies: empty bodies are treated as {} and "__proto__" keys are dropped (prototype poisoning guard).
   app.removeContentTypeParser('application/json');
-  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (req, body, done) => {
+    if (req.routeOptions.config?.webhook) req.rawBody = String(body);
     const text = String(body).trim();
     if (!text) return done(null, {});
     try {
@@ -101,7 +105,8 @@ export async function buildApp(target: Platform | Services, opts: AppOptions = {
   });
 
   // Form posts are only accepted by webhook routes, which verify the provider's signature instead of a session.
-  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 64 * 1024 }, (_req, body, done) => {
+  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string', bodyLimit: 64 * 1024 }, (req, body, done) => {
+    if (req.routeOptions.config?.webhook) req.rawBody = String(body);
     const out: Record<string, string> = Object.create(null);
     for (const [k, v] of new URLSearchParams(String(body))) out[k] = v;
     done(null, out);
@@ -271,5 +276,7 @@ export async function buildApp(target: Platform | Services, opts: AppOptions = {
   analyticsRoutes(app, s);
   publicRoutes(app, s);
   integrationRoutes(app, s, platform);
+  emailToolRoutes(app, s);
+  inboxRoutes(app, s);
   return app;
 }

@@ -6,9 +6,19 @@ type Table = (typeof TABLES)[number];
 
 /**
  * Never copied: sign-in state, and each user's connected mailboxes and calendars (with their credentials) and calendar
- * feed links, so a sandbox neither syncs nor publishes anyone's mail or calendar.
+ * feed links, so a sandbox neither syncs nor publishes anyone's mail or calendar. Shared inboxes are mailboxes too.
  */
-type NotCopied = 'sessions' | 'auth_challenges' | 'connected_accounts' | 'oauth_states' | 'calendar_feeds' | 'schema_migrations';
+type NotCopied =
+  | 'sessions'
+  | 'auth_challenges'
+  | 'connected_accounts'
+  | 'oauth_states'
+  | 'calendar_feeds'
+  | 'shared_inboxes'
+  | 'shared_inbox_members'
+  | 'inbox_conversations'
+  | 'inbox_messages'
+  | 'schema_migrations';
 
 /**
  * What a sandbox copies from its production organization. Developer sandboxes get configuration (and the users, with
@@ -49,6 +59,10 @@ export const SANDBOX_COPY: Record<Exclude<Table, NotCopied>, 'config' | 'data'> 
   calendar_events: 'data',
   page_layouts: 'config',
   translations: 'config',
+  sms_messages: 'data',
+  sms_opt_outs: 'data',
+  email_templates: 'config',
+  email_links: 'data',
 };
 
 /** Primary-key order used to page through each table (default "id"). */
@@ -62,6 +76,7 @@ const ORDER: Partial<Record<Table, string>> = {
   lead_conversion_claims: 'lead_id',
   settings: 'key',
   translations: 'locale, key',
+  sms_opt_outs: 'phone',
 };
 
 const BATCH = 200;

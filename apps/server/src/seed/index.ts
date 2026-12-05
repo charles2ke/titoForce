@@ -137,6 +137,7 @@ export async function seedIfNeeded(s: Services, log: (msg: string) => void = () 
   }
   await setSetting(s, 'demo', demo ? '1' : '0');
   await setSetting(s, OPERATIONS_INSTALLED, nowIso());
+  await setSetting(s, SMS_ACTIVITY_TYPE, nowIso());
   await setSetting(s, 'seeded_at', nowIso());
   log(`Database ready${demo ? ' (demo company loaded)' : ''}.`);
   return { seeded: true, demo, generatedAdmin };
@@ -149,6 +150,7 @@ export async function upgradeStandardObjects(s: Services): Promise<void> {
     await tx.run("UPDATE settings SET value = value WHERE key = 'seeded_at'");
     const upgrade = await buildServices(s.config, tx, { tenantId: s.tenantId });
     await addMeetingFields(upgrade);
+    await addSmsActivityType(upgrade);
     await installOperations(upgrade);
   });
   await s.metadata.load();
@@ -163,6 +165,23 @@ async function addMeetingFields(s: Services): Promise<void> {
   if (!missing.length) return;
   const fields = [...activity.fields, ...missing.map((f, i) => ({ ...f, isCustom: false, sortOrder: activity.fields.length + i }))];
   await s.metadata.saveObject({ ...activity, fields });
+}
+
+/** Setting stamped once the "SMS" activity type was added (an administrator may remove it afterwards). */
+const SMS_ACTIVITY_TYPE = 'sms_activity_type_added';
+
+/** Text messages are logged as activities of type "SMS": added after "Email" to organizations seeded before text messages existed. */
+async function addSmsActivityType(s: Services): Promise<void> {
+  if (!(await getSetting(s, 'seeded_at')) || (await getSetting(s, SMS_ACTIVITY_TYPE))) return;
+  const activity = s.metadata.get('activity');
+  const type = activity?.fields.find((f) => f.apiName === 'type' && f.type === 'picklist');
+  if (activity && type && !type.options?.some((o) => o.value.toLowerCase() === 'sms')) {
+    const options = [...(type.options ?? [])];
+    const email = options.findIndex((o) => o.value === 'Email');
+    options.splice(email < 0 ? options.length : email + 1, 0, { value: 'SMS', color: 'indigo' });
+    await s.metadata.saveObject({ ...activity, fields: activity.fields.map((f) => (f === type ? { ...f, options } : f)) });
+  }
+  await setSetting(s, SMS_ACTIVITY_TYPE, nowIso());
 }
 
 /** Setting stamped once the Operations (ERP) app is installed. */

@@ -66,7 +66,7 @@ async function notifications(key: string) {
 
 describe('phone numbers of users', () => {
   it('saves the number titoForce rings and keeps it from other users', async () => {
-    expect((await james('GET', '/api/integrations/status')).json().telephony).toEqual({ twilio: true, phone: null, ready: false, number: '+14155550000' });
+    expect((await james('GET', '/api/integrations/status')).json().telephony).toEqual({ provider: 'twilio', phone: null, ready: false, number: '+14155550000', sms: true });
     expect(errorOf(await james('POST', '/api/calls', { recordId: ann, phone: ANN_PHONE }))).toEqual([
       400,
       'Add your phone number in Settings first: titoForce rings your phone, then connects the call.',
@@ -75,7 +75,7 @@ describe('phone numbers of users', () => {
 
     // National numbers get the server's default calling code.
     expect((await james('PUT', '/api/integrations/phone', { phone: '(628) 555-0100' })).json().phone).toBe(JAMES_PHONE);
-    expect((await james('GET', '/api/integrations/status')).json().telephony).toEqual({ twilio: true, phone: JAMES_PHONE, ready: true, number: '+14155550000' });
+    expect((await james('GET', '/api/integrations/status')).json().telephony).toEqual({ provider: 'twilio', phone: JAMES_PHONE, ready: true, number: '+14155550000', sms: true });
 
     const jamesIn = async (client: ApiClient) => (await client('GET', '/api/users')).json().find((u: { email: string }) => u.email === 'james@titoforce.example');
     expect(await jamesIn(priya)).not.toHaveProperty('phone');
@@ -295,8 +295,8 @@ describe('without Twilio', () => {
     try {
       const client = await signIn(plainApp, 'james');
       const contact = (await plain.records.create(await principal(plain, 'james'), 'contact', { last_name: 'Customer' })).id;
-      expect((await client('GET', '/api/integrations/status')).json().telephony).toMatchObject({ twilio: false, ready: false, number: null });
-      expect(errorOf(await client('POST', '/api/calls', { recordId: contact, phone: ANN_PHONE }))).toEqual([400, 'Calling is not set up: an administrator has to configure Twilio.']);
+      expect((await client('GET', '/api/integrations/status')).json().telephony).toMatchObject({ provider: null, ready: false, number: null, sms: false });
+      expect(errorOf(await client('POST', '/api/calls', { recordId: contact, phone: ANN_PHONE }))).toEqual([400, 'Calling is not set up: an administrator has to configure Twilio or Telnyx.']);
       expect((await client('POST', '/api/calls/log', { recordId: contact, direction: 'outbound' })).statusCode).toBe(201);
       expect((await twilioPost(plainApp, '/api/telephony/twilio/voice', { CallSid: 'CA1', From: ANN_PHONE })).statusCode).toBe(404);
     } finally {

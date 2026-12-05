@@ -40,6 +40,14 @@ export const TABLES = [
   'calendar_feeds',
   'page_layouts',
   'translations',
+  'sms_messages',
+  'sms_opt_outs',
+  'email_templates',
+  'email_links',
+  'shared_inboxes',
+  'shared_inbox_members',
+  'inbox_conversations',
+  'inbox_messages',
   'schema_migrations',
 ] as const;
 
@@ -474,6 +482,112 @@ const MIGRATIONS: Migration[] = [
         PRIMARY KEY (locale, key)
       )`,
       `ALTER TABLE users ADD COLUMN locale TEXT`,
+    ],
+  },
+  {
+    // Text messages, email templates, open and click tracking, shared team inboxes and files in object storage.
+    version: 6,
+    statements: () => [
+      // No foreign key on activity_id: when an SMS activity is deleted the row stays as a content-free tombstone, so a
+      // provider retrying its webhook does not log the message again.
+      `CREATE TABLE sms_messages (
+        id TEXT PRIMARY KEY,
+        activity_id TEXT,
+        user_id TEXT,
+        record_id TEXT,
+        direction TEXT NOT NULL,
+        status TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        provider_message_id TEXT,
+        from_number TEXT NOT NULL,
+        to_number TEXT NOT NULL,
+        body TEXT NOT NULL,
+        error TEXT,
+        sent_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX idx_sms_messages_activity ON sms_messages (activity_id)`,
+      `CREATE UNIQUE INDEX idx_sms_messages_provider ON sms_messages (provider, provider_message_id)`,
+      `CREATE INDEX idx_sms_messages_to ON sms_messages (to_number, sent_at)`,
+      // Numbers that replied STOP (or were refused by the provider as unsubscribed): no messages are sent to them.
+      `CREATE TABLE sms_opt_outs (
+        phone TEXT PRIMARY KEY,
+        opted_out_at TEXT NOT NULL
+      )`,
+      // owner_id null: an organization template, managed in Setup and offered to everyone.
+      `CREATE TABLE email_templates (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        object_api_name TEXT,
+        subject TEXT NOT NULL,
+        body TEXT NOT NULL,
+        owner_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX idx_email_templates_owner ON email_templates (owner_id)`,
+      `ALTER TABLE email_messages ADD COLUMN template_id TEXT`,
+      `ALTER TABLE email_messages ADD COLUMN tracking_token TEXT`,
+      `ALTER TABLE email_messages ADD COLUMN open_count INTEGER NOT NULL DEFAULT 0`,
+      `ALTER TABLE email_messages ADD COLUMN first_opened_at TEXT`,
+      `ALTER TABLE email_messages ADD COLUMN last_opened_at TEXT`,
+      `CREATE UNIQUE INDEX idx_email_messages_tracking ON email_messages (tracking_token)`,
+      // The links of a tracked email; the id is the random token of the redirect URL.
+      `CREATE TABLE email_links (
+        id TEXT PRIMARY KEY,
+        message_id TEXT NOT NULL REFERENCES email_messages(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        url TEXT NOT NULL,
+        click_count INTEGER NOT NULL DEFAULT 0,
+        first_clicked_at TEXT,
+        last_clicked_at TEXT
+      )`,
+      `CREATE INDEX idx_email_links_message ON email_links (message_id, position)`,
+      // A mailbox the organization shares with a team: synced as its owner, answered by its members.
+      `CREATE TABLE shared_inboxes (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL UNIQUE REFERENCES connected_accounts(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        owner_id TEXT NOT NULL REFERENCES users(id),
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE shared_inbox_members (
+        inbox_id TEXT NOT NULL REFERENCES shared_inboxes(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (inbox_id, user_id)
+      )`,
+      `CREATE INDEX idx_shared_inbox_members_user ON shared_inbox_members (user_id)`,
+      `CREATE TABLE inbox_conversations (
+        id TEXT PRIMARY KEY,
+        inbox_id TEXT NOT NULL REFERENCES shared_inboxes(id) ON DELETE CASCADE,
+        thread_key TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        counterpart TEXT,
+        counterpart_name TEXT,
+        record_id TEXT REFERENCES records(id) ON DELETE SET NULL,
+        assignee_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        status TEXT NOT NULL,
+        message_count INTEGER NOT NULL DEFAULT 0,
+        last_direction TEXT NOT NULL,
+        last_message_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX idx_inbox_conversations_thread ON inbox_conversations (inbox_id, thread_key)`,
+      `CREATE INDEX idx_inbox_conversations_list ON inbox_conversations (inbox_id, status, last_message_at)`,
+      `CREATE TABLE inbox_messages (
+        conversation_id TEXT NOT NULL REFERENCES inbox_conversations(id) ON DELETE CASCADE,
+        message_id TEXT NOT NULL REFERENCES email_messages(id) ON DELETE CASCADE,
+        PRIMARY KEY (conversation_id, message_id)
+      )`,
+      `CREATE INDEX idx_inbox_messages_message ON inbox_messages (message_id)`,
+      // Where a file's content is kept: the attachment_contents table, or an object storage key.
+      `ALTER TABLE attachments ADD COLUMN storage TEXT NOT NULL DEFAULT 'database'`,
+      `ALTER TABLE attachments ADD COLUMN storage_key TEXT`,
+      `CREATE INDEX idx_attachments_storage_key ON attachments (storage_key)`,
     ],
   },
 ];

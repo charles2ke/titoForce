@@ -24,7 +24,8 @@ const GOOGLE_API = 'https://www.googleapis.com/auth/';
 const GOOGLE_SCOPES = ['openid', 'email', 'profile', `${GOOGLE_API}gmail.send`, `${GOOGLE_API}gmail.readonly`, `${GOOGLE_API}calendar.events`];
 const MICROSOFT_SCOPES = ['offline_access', 'openid', 'email', 'profile', 'User.Read', 'Mail.Read', 'Mail.Send', 'Calendars.ReadWrite'];
 
-export const providerLabel = (provider: string): string => (provider === 'google' ? 'Google' : provider === 'microsoft' ? 'Microsoft' : provider === 'twilio' ? 'Twilio' : provider);
+const PROVIDER_LABELS: Record<string, string> = { google: 'Google', microsoft: 'Microsoft', twilio: 'Twilio', telnyx: 'Telnyx' };
+export const providerLabel = (provider: string): string => PROVIDER_LABELS[provider] ?? provider;
 
 /** The provider no longer accepts the stored grant: the user has to connect the account again. */
 export class ReconnectRequired extends AppError {
@@ -191,9 +192,23 @@ export async function providerFetch(fetchImpl: typeof fetch, provider: string, u
   let detail = '';
   let code: string | null = null;
   try {
-    const data = JSON.parse(text) as { error?: { message?: string; code?: string } | string; message?: string; error_description?: string };
-    detail = typeof data.error === 'object' ? (data.error.message ?? data.error.code ?? '') : (data.error_description ?? data.message ?? data.error ?? '');
-    code = (typeof data.error === 'object' ? data.error.code : data.error) ?? null;
+    const data = JSON.parse(text) as {
+      error?: { message?: string; code?: string } | string;
+      message?: string;
+      error_description?: string;
+      /** Twilio's numeric error code. */
+      code?: number | string;
+      /** Telnyx (JSON:API). */
+      errors?: { code?: string; title?: string; detail?: string }[];
+    };
+    const first = Array.isArray(data.errors) ? data.errors[0] : undefined;
+    if (first) {
+      detail = first.detail || first.title || '';
+      code = first.code === undefined ? null : String(first.code);
+    } else {
+      detail = typeof data.error === 'object' ? (data.error.message ?? data.error.code ?? '') : (data.error_description ?? data.message ?? data.error ?? '');
+      code = (typeof data.error === 'object' ? data.error.code : data.error) ?? (data.code === undefined ? null : String(data.code));
+    }
   } catch {
     detail = text.slice(0, 200);
   }

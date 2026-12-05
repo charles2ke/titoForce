@@ -9,15 +9,18 @@ import type { EventBus, JobQueue } from '../platform/events.ts';
 import { assertCanCreate, objectPermission, type Principal } from '../platform/principal.ts';
 import type { RecordService } from '../platform/records.ts';
 import type { UserService } from '../platform/users.ts';
-import { AppError, badRequest, chunk, conflict, forbidden, newId, nowIso, placeholders, RateLimiter, truncate } from '../util.ts';
+import { AppError, badRequest, chunk, conflict, forbidden, newId, notFound, nowIso, placeholders, RateLimiter, truncate } from '../util.ts';
 import { type Account, type AccountService, internalAddresses, type PasswordCredentials, type StoredSettings, type SyncState } from './accounts.ts';
-import type { AttachmentService, FileContent } from './attachments.ts';
+import type { AttachmentService, FileContent, StagedFiles } from './attachments.ts';
 import { sha256 } from './crypto.ts';
 import { gmailSend, syncGmail } from './google.ts';
+import type { AccountInbox, InboxNotice, InboxService } from './inboxes.ts';
 import { appendToSent, closeImap, mailServerError, openImap, smtpTransport, syncImap } from './imap.ts';
 import { GRAPH_MAX_MIME_BYTES, graphSend, syncGraphMail } from './microsoft.ts';
 import { buildMime, flattenAddresses, htmlToText, isAutomated, newMessageId, normalizeMessageId, parseReferences } from './mime.ts';
 import { errorMessage } from './oauth.ts';
+import type { EmailTemplateService } from './templates.ts';
+import type { EmailTracker, PreparedTracking } from './tracking.ts';
 import type { Envelope, ImapFactory, IngestOutcome, MailFolder, MailSink, MailTransport, TransportFactory } from './types.ts';
 
 export const defaultTransportFactory: TransportFactory = (options) => nodemailer.createTransport(options as never) as unknown as MailTransport;
@@ -41,6 +44,8 @@ interface MailContext {
   /** Addresses of all users and connected mailboxes: never matched as customers. */
   internal: Set<string>;
   stats: MailSyncStats;
+  /** Set when the mailbox is a shared inbox: its emails are also grouped into conversations. */
+  inbox: AccountInbox | null;
 }
 
 interface MessageRow {
@@ -59,6 +64,13 @@ interface MessageRow {
   subject: string;
   text: string;
   sentAt: string;
+  templateId?: string | null;
+  /** Open and click tracking of an email sent from the CRM. */
+  tracking?: PreparedTracking | null;
+  /** The record the email is logged on. */
+  recordId?: string | null;
+  /** The shared inbox the email was sent from or received in. */
+  inbox?: AccountInbox | null;
 }
 
 export interface MailDeps {
@@ -73,6 +85,9 @@ export interface MailDeps {
   fetchImpl: typeof fetch;
   transport: TransportFactory;
   imap: ImapFactory;
+  templates: EmailTemplateService;
+  tracking: EmailTracker;
+  inboxes: InboxService;
 }
 
 const cleanSubject = (s: string | null | undefined): string => (s ?? '').replace(/\s+/g, ' ').trim().slice(0, 255);
@@ -110,11 +125,14 @@ export class MailService {
   /** How mail from the user is delivered by default, or through a chosen account. */
   async channel(userId: string, accountId?: string | null): Promise<Channel> {
     if (accountId) {
-      const account = await this.d.accounts.own(userId, accountId);
+      // The user's own mailboxes, and the shared inboxes they work in.
+      const account = await this.d.accounts.get(accountId);
+      if (!account || (account.userId !== userId && !(account.inbox && (await this.d.inboxes.isMember(account.inbox.id, userId))))) throw notFound('Account not found');
       if (!this.d.accounts.capabilities(account).sendEmail) throw badRequest(`${account.label} cannot send email`);
       return { mode: 'account', account };
     }
-    const capable = (await this.d.accounts.list(userId)).filter((a) => this.d.accounts.capabilities(a).sendEmail);
+    // A shared inbox is only used when chosen, even by its owner.
+    const capable = (await this.d.accounts.list(userId)).filter((a) => !a.inbox && this.d.accounts.capabilities(a).sendEmail);
     const account = capable.find((a) => a.status === 'active') ?? capable[0];
     if (account) return { mode: 'account', account };
     if (this.d.cfg.smtpUrl && this.d.cfg.emailFrom) return { mode: 'relay' };
@@ -150,6 +168,7 @@ export class MailService {
     if (!subject) throw badRequest('Subject is required');
     const body = (input.body ?? '').replace(/\r\n?/g, '\n');
     if (body.length > MAX_BODY) throw badRequest(`The message can be at most ${MAX_BODY.toLocaleString('en-US')} characters`);
+    const templateId = input.templateId ? (await this.d.templates.usable(principal, input.templateId)).id : null;
 
     const files: FileContent[] = [];
     for (const f of input.files ?? []) files.push({ fileName: f.fileName, contentType: f.contentType ?? '', data: this.d.attachments.decode(f.data) });
@@ -184,6 +203,8 @@ export class MailService {
     let messageId = newMessageId(fromAddress);
     const sentAt = nowIso();
     let provider = 'manual';
+    // Only emails that are actually sent can be opened; the organization decides whether they are tracked.
+    const tracking = channel.mode !== 'log' && input.track !== false ? await this.d.tracking.prepare(body) : null;
     if (channel.mode !== 'log') {
       const raw = await buildMime({
         from: { name: user.name, address: fromAddress },
@@ -192,6 +213,7 @@ export class MailService {
         cc,
         subject,
         text: body,
+        html: tracking?.html,
         messageId,
         inReplyTo,
         references,
@@ -217,25 +239,35 @@ export class MailService {
       subject,
       text: body,
       sentAt,
+      templateId,
+      tracking,
+      recordId: target.id,
+      inbox: channel.mode === 'account' ? channel.account.inbox : null,
     };
+    const activityId = this.d.records.newRecordId('activity');
+    let staged: StagedFiles | null = null;
     try {
+      // Files are uploaded to object storage before the transaction, which network transfers would hold open.
+      if (files.length) staged = await this.d.attachments.stage(activityId, files, 'email', userId);
       const activity = await this.d.records.create(
         principal,
         'activity',
         { subject, type: 'Email', status: 'Completed', due_date: sentAt.slice(0, 10), related_to: target.id, description: truncate(body, DESCRIPTION_MAX) || null },
         {
+          id: activityId,
           timestamp: sentAt,
           afterInsert: async (tx, rec) => {
             await this.insertMessage(tx, { ...row, activityId: rec.id });
-            if (files.length) await this.d.attachments.store(tx, rec.id, files, 'email', userId);
+            if (staged) await this.d.attachments.save(tx, staged);
           },
         },
       );
-      return { activityId: activity.id, status: channel.mode === 'log' ? 'logged' : 'sent', via: channel.mode, from: fromAddress };
+      return { activityId: activity.id, status: channel.mode === 'log' ? 'logged' : 'sent', via: channel.mode, from: fromAddress, tracked: !!tracking };
     } catch (err) {
+      if (staged) await this.d.attachments.discard(staged);
       if (channel.mode === 'log') throw err;
-      // The message left already: remember it so mailbox sync does not log it later as a new email.
-      await this.insertMessage(this.d.db, { ...row, activityId: null }).catch(() => {});
+      // The message left already: remember it so mailbox sync does not log it later as a new email (and its links keep working).
+      await this.d.db.transaction((tx) => this.insertMessage(tx, { ...row, activityId: null })).catch(() => {});
       throw new AppError(500, 'email_not_logged', `The email was sent, but it could not be logged: ${errorMessage(err)}`);
     }
   }
@@ -295,12 +327,14 @@ export class MailService {
     }
   }
 
-  private async insertMessage(db: Db, m: MessageRow): Promise<void> {
+  /** Stores an email; one of a shared inbox joins its conversation. Returns whom to tell about it after the transaction. */
+  private async insertMessage(db: Db, m: MessageRow): Promise<InboxNotice | null> {
+    const id = newId('eml');
     await db.run(
       `INSERT INTO email_messages (id, activity_id, account_id, user_id, direction, status, provider, message_id, thread_key, in_reply_to, from_address, from_name,
-         to_addresses, cc_addresses, subject, text_body, sent_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         to_addresses, cc_addresses, subject, text_body, sent_at, created_at, template_id, tracking_token) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        newId('eml'),
+        id,
         m.activityId,
         m.accountId,
         m.userId,
@@ -318,8 +352,24 @@ export class MailService {
         truncate(m.text, MAX_BODY),
         m.sentAt,
         nowIso(),
+        m.templateId ?? null,
+        m.tracking?.token ?? null,
       ],
     );
+    if (m.tracking) await this.d.tracking.saveLinks(db, id, m.tracking.links);
+    if (!m.inbox || !m.activityId) return null;
+    return this.d.inboxes.record(db, m.inbox, {
+      emailId: id,
+      threadKey: m.threadKey,
+      inReplyTo: m.inReplyTo,
+      direction: m.direction,
+      subject: m.subject,
+      from: m.from,
+      to: m.to,
+      cc: m.cc,
+      sentAt: m.sentAt,
+      recordId: m.recordId ?? null,
+    });
   }
 
   // ---------- IMAP accounts ----------
@@ -376,6 +426,8 @@ export class MailService {
     const account = await this.d.accounts.own(userId, id);
     if (account.provider !== 'imap') throw badRequest('Only IMAP mailboxes have server settings');
     const settings = { ...this.imapSettings(input, account.address!, account.settings), syncEmail: input.syncEmail ?? account.settings.syncEmail };
+    // A shared inbox's mail settings are changed in Setup.
+    if (account.inbox) Object.assign(settings, { syncEmail: true, unmatched: account.settings.unmatched });
     const creds: PasswordCredentials = input.password ? { kind: 'password', password: input.password } : await this.d.accounts.credentials<PasswordCredentials>(account);
     await this.testServers(settings, creds);
     await this.d.accounts.saveCredentials(id, creds, settings);
@@ -394,12 +446,13 @@ export class MailService {
    * their own, so it is recognised by sender, subject, recipients and time instead. The stored email then takes the
    * provider's Message-ID, which is the one replies refer to.
    */
-  private async sentFromCrm(userId: string, from: string, subject: string, recipients: string[], sentAt: string, messageId: string | null): Promise<boolean> {
+  private async sentFromCrm(account: Account, from: string, subject: string, recipients: string[], sentAt: string, messageId: string | null): Promise<boolean> {
     const window = 15 * 60_000;
+    // Members of a shared inbox send from its mailbox as themselves.
     const rows = await this.d.db.all<{ id: string; message_id: string; to_addresses: unknown; cc_addresses: unknown }>(
       `SELECT id, message_id, to_addresses, cc_addresses FROM email_messages
-       WHERE user_id = ? AND direction = 'outbound' AND from_address = ? AND subject = ? AND sent_at >= ? AND sent_at <= ?`,
-      [userId, from, subject, new Date(Date.parse(sentAt) - window).toISOString(), new Date(Date.parse(sentAt) + window).toISOString()],
+       WHERE (user_id = ? OR account_id = ?) AND direction = 'outbound' AND from_address = ? AND subject = ? AND sent_at >= ? AND sent_at <= ?`,
+      [account.userId, account.id, from, subject, new Date(Date.parse(sentAt) - window).toISOString(), new Date(Date.parse(sentAt) + window).toISOString()],
     );
     const key = (list: string[]) => [...new Set(list.map((a) => a.toLowerCase()))].sort().join(',');
     const wanted = key(recipients);
@@ -415,21 +468,39 @@ export class MailService {
     return true;
   }
 
-  /** Keeps only the Message-ID of a deleted email activity, so the message is not logged again. */
+  /** Keeps only the Message-ID of a deleted email activity, so the message is not logged again. Links in a tracked email keep redirecting, uncounted. */
   private async forget(activityId: string): Promise<void> {
-    await this.d.db.run(
-      `UPDATE email_messages SET activity_id = NULL, from_name = NULL, to_addresses = ?, cc_addresses = ?, subject = '', text_body = '' WHERE activity_id = ?`,
-      ['[]', '[]', activityId],
-    );
+    await this.d.db.transaction(async (tx) => {
+      await this.d.inboxes.forgetMessages(tx, 'activity_id = ?', [activityId]);
+      await tx.run(
+        'UPDATE email_links SET click_count = 0, first_clicked_at = NULL, last_clicked_at = NULL WHERE message_id IN (SELECT id FROM email_messages WHERE activity_id = ?)',
+        [activityId],
+      );
+      await tx.run(
+        `UPDATE email_messages SET activity_id = NULL, from_name = NULL, to_addresses = ?, cc_addresses = ?, subject = '', text_body = '',
+           open_count = 0, first_opened_at = NULL, last_opened_at = NULL WHERE activity_id = ?`,
+        ['[]', '[]', activityId],
+      );
+    });
   }
 
   /** Clears emails whose activity was deleted while the server was not running its event handlers (e.g. a crash). */
   async forgetOrphans(): Promise<void> {
-    await this.d.db.run(
-      `UPDATE email_messages SET activity_id = NULL, from_name = NULL, to_addresses = ?, cc_addresses = ?, subject = '', text_body = ''
-       WHERE activity_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM records r WHERE r.id = email_messages.activity_id)`,
-      ['[]', '[]'],
-    );
+    const orphans = 'activity_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM records r WHERE r.id = email_messages.activity_id)';
+    await this.d.db.transaction(async (tx) => {
+      await this.d.inboxes.forgetMessages(tx, orphans);
+      await tx.run(`UPDATE email_links SET click_count = 0, first_clicked_at = NULL, last_clicked_at = NULL WHERE message_id IN (SELECT id FROM email_messages WHERE ${orphans})`);
+      await tx.run(
+        `UPDATE email_messages SET activity_id = NULL, from_name = NULL, to_addresses = ?, cc_addresses = ?, subject = '', text_body = '',
+           open_count = 0, first_opened_at = NULL, last_opened_at = NULL WHERE ${orphans}`,
+        ['[]', '[]'],
+      );
+    });
+  }
+
+  private outbound(ctx: MailContext, from: string, folder: MailFolder): boolean {
+    // In a shared inbox, mail from colleagues is the team writing to the customer.
+    return folder === 'sent' || ctx.own.has(from) || (!!ctx.inbox && ctx.internal.has(from));
   }
 
   private counterparts(ctx: MailContext, from: string, to: string[], cc: string[], outbound: boolean): string[] {
@@ -486,11 +557,12 @@ export class MailService {
     return {
       wants: async (env: Envelope, folder: MailFolder) => {
         if (env.messageId && (await this.known(env.messageId))) {
+          await this.joinInbox(ctx, env.messageId);
           ctx.stats.duplicates++;
           return false;
         }
         const from = env.from[0] ?? '';
-        const outbound = folder === 'sent' || ctx.own.has(from);
+        const outbound = this.outbound(ctx, from, folder);
         const others = this.counterparts(ctx, from, env.to, env.cc, outbound);
         if (!others.length) {
           ctx.stats.skipped++;
@@ -520,16 +592,16 @@ export class MailService {
       return 'skipped';
     }
     const messageId = normalizeMessageId(email.messageId) ?? `<${sha256(raw)}@titoforce.invalid>`;
-    if (await this.known(messageId)) return 'duplicate';
+    if (await this.known(messageId)) return this.joinInbox(ctx, messageId);
     const from = flattenAddresses(email.from)[0];
     if (!from) return 'skipped';
     const to = flattenAddresses(email.to).map((a) => a.address);
     const cc = flattenAddresses(email.cc).map((a) => a.address);
-    const outbound = folder === 'sent' || ctx.own.has(from.address);
+    const outbound = this.outbound(ctx, from.address, folder);
     const subject = cleanSubject(email.subject) || '(no subject)';
     const sentAt = parseSentAt(email.date);
     if (outbound) {
-      if (await this.sentFromCrm(ctx.account.userId, from.address, subject, [...to, ...cc], sentAt, normalizeMessageId(email.messageId))) return 'duplicate';
+      if (await this.sentFromCrm(ctx.account, from.address, subject, [...to, ...cc], sentAt, normalizeMessageId(email.messageId))) return 'duplicate';
     } else if (isAutomated(email.headers, from.address)) {
       return 'skipped';
     }
@@ -554,6 +626,8 @@ export class MailService {
     }
     const row: Omit<MessageRow, 'activityId'> = {
       accountId: ctx.account.id,
+      recordId: target.id,
+      inbox: ctx.inbox,
       userId: ctx.account.userId,
       direction: outbound ? 'outbound' : 'inbound',
       status: outbound ? 'sent' : 'received',
@@ -568,25 +642,39 @@ export class MailService {
       text,
       sentAt,
     };
+    const notices: InboxNotice[] = [];
+    const activityId = this.d.records.newRecordId('activity');
+    let staged: StagedFiles | null = null;
     try {
+      if (files.length) staged = await this.d.attachments.stage(activityId, files, 'email', ctx.account.userId);
       await this.d.records.create(
         ctx.principal,
         'activity',
         { subject, type: 'Email', status: 'Completed', due_date: sentAt.slice(0, 10), related_to: target.id, description: truncate(text, DESCRIPTION_MAX) || null },
         {
+          id: activityId,
           timestamp: sentAt,
           afterInsert: async (tx, rec) => {
-            await this.insertMessage(tx, { ...row, activityId: rec.id });
-            if (files.length) await this.d.attachments.store(tx, rec.id, files, 'email', ctx.account.userId);
+            const notice = await this.insertMessage(tx, { ...row, activityId: rec.id });
+            if (notice) notices.push(notice);
+            if (staged) await this.d.attachments.save(tx, staged);
           },
         },
       );
     } catch (err) {
+      if (staged) await this.d.attachments.discard(staged);
       // Another mailbox logged the same message concurrently (unique Message-ID).
-      if (await this.known(messageId)) return 'duplicate';
+      if (await this.known(messageId)) return this.joinInbox(ctx, messageId);
       throw err;
     }
+    await this.d.inboxes.notify(notices);
     return 'logged';
+  }
+
+  /** A message another mailbox logged already: a shared inbox still shows it in its conversation. */
+  private async joinInbox(ctx: MailContext, messageId: string): Promise<'duplicate'> {
+    if (ctx.inbox) await this.d.inboxes.linkKnown(ctx.inbox, ctx.account, messageId);
+    return 'duplicate';
   }
 
   /** Reads new mail of one account and logs it. Returns what happened to the messages read. */
@@ -597,7 +685,7 @@ export class MailService {
     if (!objectPermission(principal, 'activity').create) throw forbidden('Your role cannot create activities, so synced email cannot be logged');
     const user = await this.d.users.getUser(account.userId);
     const own = new Set([account.address, user?.email].filter((a): a is string => !!a).map((a) => a.toLowerCase()));
-    const ctx: MailContext = { account, principal, own, internal: await internalAddresses(this.d.db), stats };
+    const ctx: MailContext = { account, principal, own, internal: await internalAddresses(this.d.db), stats, inbox: account.inbox };
     const sink = this.sink(ctx);
     const startedAt = nowIso();
     let state: SyncState;
@@ -622,8 +710,10 @@ export class MailService {
         return stats;
     }
     // The cursor may have moved on while syncing; read the latest state of other parts before writing.
-    const latest = (await this.d.accounts.get(account.id))?.syncState ?? {};
-    await this.d.accounts.setSyncState(account.id, { ...latest, ...state, mailSyncedAt: startedAt });
+    const latest = await this.d.accounts.get(account.id);
+    // The mailbox became a shared inbox (or stopped being one) meanwhile: its mail is read again with the new rules.
+    if ((latest?.inbox?.id ?? null) !== (account.inbox?.id ?? null)) return stats;
+    await this.d.accounts.setSyncState(account.id, { ...latest?.syncState, ...state, mailSyncedAt: startedAt });
     return stats;
   }
 }

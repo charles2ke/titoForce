@@ -314,6 +314,48 @@ export const sendEmail = z.object({
   files: z.array(uploadFile).max(10).optional(),
   attachmentIds: z.array(id).max(10).optional(),
   logOnly: z.boolean().optional(),
+  track: z.boolean().optional(),
+  templateId: z.string().max(64).nullish(),
+});
+
+/** Coarse limits: the template service checks the exact ones and the placeholders. */
+export const emailTemplate = z.object({
+  name: z.string().max(1000),
+  object: z.string().max(64).nullish(),
+  subject: z.string().max(1000),
+  body: z.string().max(200_000),
+  shared: z.boolean().optional(),
+});
+
+export const renderEmailTemplate = z.object({ recordId: id, to: z.string().max(254).nullish() });
+
+export const integrationSettings = z.object({ emailTracking: z.boolean().optional() });
+
+const sharedInboxFields = {
+  name: z.string().max(200),
+  ownerId: id,
+  unmatched: z.enum(['lead', 'case']),
+  memberIds: z.array(id).max(200),
+};
+export const sharedInbox = z.object(sharedInboxFields);
+export const createSharedInbox = z.object({ ...sharedInboxFields, accountId: id });
+
+export const conversationQuery = z.object({
+  inboxId: id.optional(),
+  status: z.enum(['open', 'done']).optional(),
+  assignee: z.enum(['me', 'none', 'any']).optional(),
+  before: z.string().max(40).optional(),
+  beforeId: id.optional(),
+});
+
+export const conversationUpdate = z.object({ status: z.enum(['open', 'done']).optional(), assigneeId: id.nullable().optional() });
+
+export const inboxReply = z.object({
+  body: z.string().max(100_000),
+  cc: z.array(emailAddress).max(50).optional(),
+  attachmentIds: z.array(id).max(10).optional(),
+  track: z.boolean().optional(),
+  done: z.boolean().optional(),
 });
 
 /** An empty password keeps the stored one when updating a mailbox. */
@@ -356,6 +398,9 @@ export const meeting = z.object({
 });
 
 export const startCall = z.object({ recordId: id, phone: z.string().min(1).max(40) });
+
+/** The service checks the length of the normalized text (SMS_MAX_LENGTH). */
+export const sendSms = z.object({ recordId: id, to: z.string().min(1).max(40), body: z.string().max(4000) });
 
 export const logCall = z.object({
   recordId: id,

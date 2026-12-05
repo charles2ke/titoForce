@@ -68,6 +68,8 @@ export default {
     workspace: 'Workspace',
     agents: 'AI Agents',
     approvals: 'Approvals',
+    /** Conversations of the shared inboxes (support@, sales@) the user works in. */
+    sharedInbox: 'Shared Inbox',
     reports: 'Reports',
     dashboards: 'Dashboards',
     setup: 'Setup',

@@ -21,6 +21,8 @@ export default {
     recordFiles: 'Fichiers de cet enregistrement',
     logOnly: 'Consigner seulement',
     logOnlyHelp: 'Consigner l’e-mail sans l’envoyer',
+    track: 'Suivre les ouvertures et les clics',
+    sharedInboxes: 'Boîtes de réception partagées',
     send: 'Envoyer',
     log: 'Consigner l’e-mail',
     sent: 'E-mail envoyé',
@@ -56,6 +58,18 @@ export default {
     subjectPlaceholder: 'Objet de l’appel',
     log: 'Consigner l’appel',
     logged: 'Appel consigné',
+  },
+
+  sms: {
+    formLabel: 'Envoyer un SMS',
+    to: 'À',
+    message: 'Message',
+    messagePlaceholder: 'Rédigez un SMS',
+    length: '{count}/{max}',
+    lengthHelp: 'Les SMS longs sont divisés en plusieurs messages, facturés chacun séparément.',
+    from: 'Envoyé depuis le {number} ; les réponses sont consignées ici.',
+    send: 'Envoyer le SMS',
+    sent: 'SMS envoyé',
   },
 
   meeting: {

@@ -1,0 +1,51 @@
+import type { Translation } from '../../index.ts';
+
+export default {
+  form: 'E-Mail-Vorlage',
+  new: 'Neue Vorlage',
+  newShared: 'Neue organisationsweite Vorlage',
+  newPersonal: 'Neue persönliche Vorlage',
+  editTitle: '{name} bearbeiten',
+  edit: '{name} bearbeiten',
+  delete: '{name} löschen',
+  deleteTitle: '{name} löschen?',
+  deleteMessage: 'Danach kann niemand mehr E-Mails mit dieser Vorlage schreiben. Bereits damit geschriebene E-Mails bleiben unverändert.',
+  saved: 'Vorlage „{name}“ gespeichert',
+  deleted: 'Vorlage „{name}“ gelöscht',
+  object: 'Gilt für',
+  objectHelp: 'Die Vorlage wird bei diesen Datensätzen angeboten und kann deren Felder verwenden.',
+  anyObject: 'Alle Datensätze',
+  placeholders: 'Platzhalter werden ausgefüllt, wenn jemand die Vorlage auswählt:',
+  placeholderRecord: 'ein Feld des Datensatzes',
+  placeholderRelated: 'ein Feld eines Datensatzes, auf den er verweist (hier der Account)',
+  placeholderRecipient: 'der Kontakt oder Lead, an den die E-Mail geht',
+  placeholderPeople: 'der Datensatzinhaber und Sie als Absender',
+  placeholderHidden: 'Felder, die der Absender nicht sehen darf, bleiben leer.',
+  emptyShared: 'Noch keine organisationsweiten Vorlagen',
+  emptyPersonal: 'Noch keine persönlichen Vorlagen',
+  emptyHelp: 'Vorlagen füllen Betreff und Nachricht einer E-Mail mit den Feldern eines Datensatzes aus.',
+  listShared: 'Organisationsweite Vorlagen',
+  listPersonal: 'Ihre Vorlagen',
+
+  setup: {
+    title: 'E-Mail-Vorlagen',
+    subtitle: 'Vorlagen, mit denen alle E-Mails schreiben können. Eigene Vorlagen verwaltet jede Person zusätzlich unter „Meine Einstellungen“.',
+  },
+  personal: {
+    title: 'Ihre E-Mail-Vorlagen',
+    help: 'Nur Sie können diese Vorlagen sehen und verwenden. Die Vorlagen Ihrer Organisation werden ebenfalls angeboten.',
+  },
+
+  picker: {
+    button: 'Vorlagen',
+    shared: 'Organisation',
+    personal: 'Eigene',
+    empty: 'Noch keine Vorlagen für diesen Datensatz.',
+    manage: 'Ihre Vorlagen verwalten',
+    loading: 'Vorlage wird ausgefüllt…',
+    replaceTitle: 'Ihren Entwurf ersetzen?',
+    replaceMessage: 'Betreff und Nachricht, die Sie geschrieben haben, werden durch die Vorlage ersetzt.',
+    replace: 'Ersetzen',
+    using: 'Aus der Vorlage „{name}“',
+  },
+} satisfies Translation['emailTemplates'];

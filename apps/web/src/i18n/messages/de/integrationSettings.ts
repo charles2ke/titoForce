@@ -47,6 +47,10 @@ export default {
     disconnectMessage:
       'titoForce synchronisiert dieses Konto nicht mehr und löscht die gespeicherten Zugangsdaten. Bereits protokollierte E-Mails und Termine bleiben in ihren Datensätzen erhalten.',
     disconnected: 'Verbindung mit {account} getrennt',
+    inbox: 'Gemeinsamer Posteingang: {name}',
+    inboxManagedAdmin: 'Dieses Postfach ist ein gemeinsamer Posteingang: Seine E-Mails werden gemäß den Einstellungen des Posteingangs protokolliert, die Sie unter {link} ändern.',
+    inboxSetupLink: 'Setup › Gemeinsame Posteingänge',
+    inboxManaged: 'Dieses Postfach ist ein gemeinsamer Posteingang: Seine E-Mails werden gemäß den Einstellungen des Posteingangs protokolliert, die ein Administrator im Setup ändert.',
   },
 
   sync: {

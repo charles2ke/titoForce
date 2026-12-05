@@ -3,6 +3,7 @@ import type { DeploymentRecord, OrganizationInfo, SandboxInfo, SandboxType } fro
 import type { Config } from '../config.ts';
 import { type Db, openDatabase } from '../db/database.ts';
 import { migrate } from '../db/schema.ts';
+import { deleteOrganizationFiles } from '../integrations/attachments.ts';
 import { type SeedOptions, type SeedResult, seedIfNeeded, upgradeStandardObjects } from '../seed/index.ts';
 import { createServices, type ServiceOptions, type Services } from '../services.ts';
 import { AppError, badRequest, conflict, nowIso } from '../util.ts';
@@ -322,6 +323,8 @@ export class Platform {
     for (const child of (await this.listTenants()).filter((t) => t.parentId === tenant.id)) await this.deleteOrganization(child);
     await updateTenant(control, tenant.id, { status: 'suspended' });
     await this.discard(tenant, tenantDatabaseUrl(this.config, tenant.id, tenant.generation));
+    // Files in S3 storage are deleted in the background (best effort: failures are logged, the deletion stands).
+    this.track(deleteOrganizationFiles(this.config.integrations.fileStorage, tenant.id, this.opts.fetchImpl));
   }
 
   async setSuspended(tenant: Tenant, suspended: boolean): Promise<Tenant> {

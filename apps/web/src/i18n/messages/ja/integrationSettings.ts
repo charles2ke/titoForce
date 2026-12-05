@@ -45,6 +45,10 @@ export default {
     disconnectTitle: '「{account}」の接続を解除しますか？',
     disconnectMessage: 'titoForce はこのアカウントの同期を停止し、保存されている認証情報を削除します。記録済みのメールと会議は各レコードに残ります。',
     disconnected: '「{account}」の接続を解除しました',
+    inbox: '共有受信トレイ：{name}',
+    inboxManagedAdmin: 'このメールボックスは共有受信トレイです。メールは共有受信トレイの設定に従って記録されます（{link}で変更できます）。',
+    inboxSetupLink: '設定 › 共有受信トレイ',
+    inboxManaged: 'このメールボックスは共有受信トレイです。メールは共有受信トレイの設定に従って記録されます（設定は管理者が「設定」で変更します）。',
   },
 
   sync: {

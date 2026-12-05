@@ -1,12 +1,13 @@
 import type { AgentAction, ApprovalRequest, AppDef, NotificationDTO, ObjectDef, SearchResultGroup } from '@titoforce/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, Bot, Building2, ChartColumn, ChevronDown, FlaskConical, Inbox, KeyRound, LayoutDashboard, LogOut, Menu, Search, Settings, Sparkles, Wrench, X } from 'lucide-react';
+import { Bell, Bot, Building2, ChartColumn, ChevronDown, FlaskConical, Inbox, KeyRound, LayoutDashboard, LogOut, Mails, Menu, Search, Settings, Sparkles, Wrench, X } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router';
 import { api, ApiError, currentOrganization, errorMessage, openOrganization, qs, recentOrganizations, signOut } from '../api.ts';
 import { t, tx } from '../i18n/index.ts';
 import { AiPanelContext, useAgents, useAiStatus, useApps, useAuth, useCurrentApp, useDebounced, useObjects, usePermissions } from '../lib/hooks.ts';
 import { relativeTime } from '../lib/format.ts';
+import { useIntegrationStatus } from '../lib/integrations.ts';
 import { usePublicConfig } from '../lib/session.ts';
 import { Icon } from '../lib/icons.tsx';
 import { AgentChat } from './AgentChat.tsx';
@@ -542,6 +543,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { appId, setAppId } = useCurrentApp();
   const perms = usePermissions();
   const ai = useAiStatus();
+  const integrations = useIntegrationStatus();
   const navigate = useNavigate();
   const location = useLocation();
   const current = apps.data?.find((a) => a.id === appId) ?? apps.data?.[0];
@@ -597,6 +599,11 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <SideLink to="/approvals" icon={<Inbox className="size-4 shrink-0" />} onNavigate={onNavigate}>
           {t('shell.nav.approvals')}
         </SideLink>
+        {(integrations.data?.inboxes.length ?? 0) > 0 && (
+          <SideLink to="/inbox" icon={<Mails className="size-4 shrink-0" />} onNavigate={onNavigate} active={location.pathname.startsWith('/inbox')}>
+            {t('shell.nav.sharedInbox')}
+          </SideLink>
+        )}
         {!appPages.has('/reports') && (
           <SideLink to="/reports" icon={<ChartColumn className="size-4 shrink-0" />} onNavigate={onNavigate} active={location.pathname.startsWith('/reports')}>
             {t('shell.nav.reports')}

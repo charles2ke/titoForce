@@ -153,7 +153,7 @@ export async function buildServices(config: Config, db: Db, opts: ServiceOptions
   executor.launchAgent = (args) => agents.launchForRecord(args);
   automations.agentIds = () => agents.ids();
   const integrations = new IntegrationService(
-    { db, cfg: config.integrations, metadata, records, users, notifications, jobs, events },
+    { db, cfg: config.integrations, metadata, records, users, notifications, jobs, events, tenantId: opts.tenantId ?? DEFAULT_TENANT_ID },
     { fetchImpl: opts.fetchImpl, mailTransport: opts.mailTransport, imapFactory: opts.imapFactory, warn: (message) => console.warn(message) },
   );
 

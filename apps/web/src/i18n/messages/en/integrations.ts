@@ -10,6 +10,21 @@ export default {
   direction: { inbound: 'Inbound', outbound: 'Outbound' },
   /** Badge on an email in the timeline. */
   emailStatus: { sent: 'Sent', received: 'Received', logged: 'Logged' },
+  /** Badge on a text message (SMS) in the timeline: being sent, handed to the carrier, delivered to the phone, … */
+  smsStatus: { queued: 'Sending', sent: 'Sent', delivered: 'Delivered', undelivered: 'Not delivered', failed: 'Failed', received: 'Received' },
+  /** Opens and clicks of a tracked email, under the email in the activity timeline. */
+  tracking: {
+    /** Accessible name of the icon in front of the counts. */
+    label: 'Tracking',
+    opened: plural({ one: 'Opened once', other: 'Opened {count} times' }),
+    notOpened: 'Not opened yet',
+    /** {when}: a relative time such as “5 minutes ago”. */
+    lastOpened: 'last {when}',
+    clicks: plural({ one: '{count} click', other: '{count} clicks' }),
+    /** Toggles the list of clicked links. */
+    links: 'Clicked links',
+    estimate: 'Opens are estimates: some mail apps load images without anyone reading, others block them.',
+  },
   /** Sender of an inbound email; {sender} is a name and address. */
   from: 'From {sender}',
   /** Recipients of an outbound email; {recipients} is a list of addresses. */

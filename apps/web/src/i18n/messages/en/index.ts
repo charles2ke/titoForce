@@ -41,6 +41,9 @@ import setupIntegrations from './setupIntegrations.ts';
 import composers from './composers.ts';
 import recordFiles from './recordFiles.ts';
 import mfa from './mfa.ts';
+import emailTemplates from './emailTemplates.ts';
+import setupInboxes from './setupInboxes.ts';
+import inbox from './inbox.ts';
 
 /** English source catalog: one namespace per UI area. */
 export default {
@@ -87,4 +90,7 @@ export default {
   composers,
   recordFiles,
   mfa,
+  emailTemplates,
+  setupInboxes,
+  inbox,
 };

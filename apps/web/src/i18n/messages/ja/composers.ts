@@ -21,6 +21,8 @@ export default {
     recordFiles: 'このレコードのファイル',
     logOnly: '記録のみ',
     logOnlyHelp: '送信せずにメールを記録します',
+    track: '開封とクリックをトラッキング',
+    sharedInboxes: '共有受信トレイ',
     send: '送信',
     log: 'メールを記録',
     sent: 'メールを送信しました',
@@ -56,6 +58,18 @@ export default {
     subjectPlaceholder: '電話の件名',
     log: '電話を記録',
     logged: '電話を記録しました',
+  },
+
+  sms: {
+    formLabel: 'SMS を送信',
+    to: '宛先',
+    message: 'メッセージ',
+    messagePlaceholder: 'SMS のメッセージを入力',
+    length: '{count}/{max}',
+    lengthHelp: '長いメッセージは複数の SMS に分割され、それぞれに料金がかかります。',
+    from: '{number} から送信されます。返信はここに記録されます。',
+    send: 'SMS を送信',
+    sent: 'SMS を送信しました',
   },
 
   meeting: {

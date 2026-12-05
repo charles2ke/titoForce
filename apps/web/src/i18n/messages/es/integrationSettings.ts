@@ -46,6 +46,10 @@ export default {
     disconnectTitle: '¿Desconectar {account}?',
     disconnectMessage: 'titoForce deja de sincronizar esta cuenta y elimina las credenciales guardadas. Los correos y las reuniones ya registrados se conservan en sus registros.',
     disconnected: 'Cuenta desconectada: {account}',
+    inbox: 'Bandeja compartida: {name}',
+    inboxManagedAdmin: 'Este buzón es una bandeja compartida: su correo se registra según los ajustes de la bandeja, que puede cambiar en {link}.',
+    inboxSetupLink: 'Configuración › Bandejas compartidas',
+    inboxManaged: 'Este buzón es una bandeja compartida: su correo se registra según los ajustes de la bandeja, que un administrador puede cambiar en Configuración.',
   },
 
   sync: {

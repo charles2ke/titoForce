@@ -18,7 +18,7 @@ let defaultChain: AwsCredentialsProvider | null = null;
  * The AWS SDK's default credential chain (environment variables, shared config and SSO, web identity, container and
  * instance roles). It caches the credentials and fetches new ones before temporary credentials expire.
  */
-async function defaultCredentials(): Promise<AwsCredentials> {
+export async function defaultCredentials(): Promise<AwsCredentials> {
   if (!defaultChain) {
     const { fromNodeProviderChain } = await import('@aws-sdk/credential-providers');
     defaultChain = fromNodeProviderChain();

@@ -9,7 +9,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p .",
     "db:reset": "node src/cli/reset.ts",
-    "orgs": "node src/cli/orgs.ts"
+    "orgs": "node src/cli/orgs.ts",
+    "files": "node src/cli/files.ts"
   },
   "dependencies": {
     "@aws-sdk/credential-providers": "^3.1185.0",

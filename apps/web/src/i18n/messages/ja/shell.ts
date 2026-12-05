@@ -53,6 +53,7 @@ export default {
     workspace: 'ワークスペース',
     agents: 'AI エージェント',
     approvals: '承認',
+    sharedInbox: '共有受信トレイ',
     reports: 'レポート',
     dashboards: 'ダッシュボード',
     setup: '設定',

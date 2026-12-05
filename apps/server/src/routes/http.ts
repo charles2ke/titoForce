@@ -23,6 +23,8 @@ declare module 'fastify' {
     tenantContext: TenantContext | null;
     /** How the organization was chosen: `x-tito-org` header, `?org=` or `/org/<slug>`, subdomain, session token, or the default. */
     tenantSource: 'explicit' | 'host' | 'token' | 'default' | null;
+    /** The request body as received, kept for webhook routes (signatures such as Telnyx's cover the exact bytes). */
+    rawBody: string | null;
   }
   interface FastifyContextConfig {
     /** Route is reachable without a session. */

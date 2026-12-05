@@ -452,22 +452,46 @@ name or an existing role uses the ID `finance` or `operations`. Free the conflic
   - People connect Gmail, Microsoft 365 or any IMAP mailbox in their settings, and send as themselves.
   - Without a connected mailbox, email goes out through the organization's SMTP relay, and replies go to the sender.
   - An email sent from somewhere else can be logged instead of sent.
+- **Email templates** fill in an email's subject and message with the record's fields, the records it refers to, the
+  recipient, the record owner and the sender, such as `{{ recipient.first_name }}`. Administrators share templates
+  with everyone in Setup › _Email Templates_; people keep their own in My settings. Fields the sender cannot see stay
+  empty.
+- **Open and click tracking**, off until an administrator turns it on in Setup › _Email, Calendar & Phone_. Senders
+  can then turn it off for each email. Opens and clicks are shown under the email on the timeline.
+  - Opens are counted when the recipient's mail program loads a tiny image. Some programs load images without anyone
+    reading (Apple Mail Privacy Protection, security scanners) and others block them, so opens are estimates.
+  - Links in tracked emails go through `TITO_PUBLIC_URL`, which recipients must be able to reach.
 - **Inbox sync** logs emails exchanged with contacts, leads, accounts and other records with an email address on their
   timelines, with their attachments.
   - A new mailbox is read from two weeks back.
   - Each person chooses whether mail from unknown senders is ignored, or creates a lead or a case.
+- **Shared inboxes** such as support@ or sales@. An administrator connects the mailbox in My settings, then turns it
+  into a shared inbox in Setup › _Shared inboxes_, with an owner and members.
+  - The mailbox syncs as its owner. Email from known people is logged on their records, and email from unknown
+    senders creates a case or a lead owned by the owner.
+  - Members work through the email threads as conversations on the _Shared inbox_ page. They assign conversations,
+    reply from the inbox's address and mark them done. A new email from the customer reopens a conversation and
+    notifies the person it is assigned to.
 - **Calendar sync** with Google Calendar and Microsoft 365 imports meetings with people in the CRM, from a month back
   to three months ahead.
   - Meetings scheduled in titoForce can be added to the calendar, with invitations to the attendees.
   - Meetings from any other calendar with an iCal address can be imported the same way, read-only.
   - Each person can create a private calendar link to their meetings, calls and tasks for Google Calendar, Outlook or
     Apple Calendar.
-- **Phone calls through Twilio**:
+- **Phone calls through Twilio or Telnyx**:
   - Click to call: titoForce rings your phone first, then connects you once you press 1.
   - Calls to the company number ring the owner of the caller's record. A missed call stays open as a call-back
     reminder, and the person it rang is notified.
   - Calls are logged with their direction, outcome and duration.
-- **Files** can be uploaded to any record and attached to emails.
+- **Text messages (SMS)** from the record page, through the same provider and number. Texts are logged as SMS
+  activities with their delivery status, and the sender is notified when one is not delivered.
+  - A reply is logged on the record last texted at that number, and notifies the person who sent that text. Otherwise
+    it goes on the record with that phone number and notifies its owner. Texts from unknown numbers go to the first
+    administrator.
+  - Numbers that reply STOP (or UNSUBSCRIBE, CANCEL, END, QUIT…) are not texted again until they reply START. Pictures
+    and other media in a reply are noted but not saved.
+- **Files** can be uploaded to any record and attached to emails. They are kept in the database, or in Amazon S3 or
+  other S3-compatible object storage (see [File storage](#file-storage)).
 
 ### Automation and approvals
 
@@ -606,9 +630,9 @@ address, and other organizations, sandboxes included, add `/org/<ID>` to it or u
 - **Google and Microsoft** are the exception: every organization uses the default organization's redirect URIs, so
   they are registered once. Each sign-in then returns to the organization it started from.
 
-The SMTP relay (`TITO_SMTP_URL`) and the Twilio number belong to the server's operator, so only the default
-organization uses them. In other organizations, people send email through the mailboxes they connect, and phone calls
-are not available.
+The SMTP relay (`TITO_SMTP_URL`) and the phone number (Twilio or Telnyx) belong to the server's operator, so only the
+default organization uses them. In other organizations, people send email through the mailboxes they connect, and
+phone calls and text messages are not available.
 
 The default organization's mailboxes and calendars sync in the background all the time. Those of other organizations
 sync while the organization is in use: from its first request until nobody has used it for 10 minutes.
@@ -733,12 +757,16 @@ and calendars, and add their phone number, in **My settings**.
 
 | Variable                                                                            | Default                   | Purpose                                                                                                                                                |
 | ----------------------------------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `TITO_PUBLIC_URL`                                                                   | `http://localhost:<port>` | The address people and providers reach titoForce at, such as `https://crm.example.com`. Used in OAuth redirects, Twilio webhooks and calendar links    |
+| `TITO_PUBLIC_URL`                                                                   | `http://localhost:<port>` | The address people and providers reach titoForce at, such as `https://crm.example.com`. Used in OAuth redirects, webhooks, calendar and tracked links  |
 | `TITO_SECRET_KEY`                                                                   | none                      | Encrypts stored credentials. **Required in production**, where accounts cannot be connected without it                                                 |
 | `TITO_SMTP_URL`, `TITO_EMAIL_FROM`                                                  | none                      | Organization relay for people without a connected mailbox, such as `smtps://user:pass@smtp.example.com:465` and `crm@example.com`                      |
 | `TITO_GOOGLE_CLIENT_ID`, `TITO_GOOGLE_CLIENT_SECRET`                                | none                      | Gmail and Google Calendar                                                                                                                              |
 | `TITO_MICROSOFT_CLIENT_ID`, `TITO_MICROSOFT_CLIENT_SECRET`, `TITO_MICROSOFT_TENANT` | none, none, `common`      | Outlook mail and calendar in Microsoft 365                                                                                                             |
-| `TITO_TWILIO_ACCOUNT_SID`, `TITO_TWILIO_AUTH_TOKEN`, `TITO_TWILIO_NUMBER`           | none                      | Phone calls. The number is in international format, such as `+14155550100`                                                                             |
+| `TITO_TWILIO_ACCOUNT_SID`, `TITO_TWILIO_AUTH_TOKEN`, `TITO_TWILIO_NUMBER`           | none                      | Phone calls and text messages through Twilio. The number is in international format, such as `+14155550100`                                            |
+| `TITO_TELNYX_API_KEY`, `TITO_TELNYX_PUBLIC_KEY`, `TITO_TELNYX_NUMBER`               | none                      | Phone calls and text messages through Telnyx: an API key, the public key that checks webhook signatures, and the number                                |
+| `TITO_TELNYX_ACCOUNT_SID`, `TITO_TELNYX_APP_ID`                                     | none                      | The Telnyx account ID (a UUID) and the ID of the TeXML application the number is assigned to. Telnyx needs all five                                    |
+| `TITO_TELEPHONY_PROVIDER`                                                           | `twilio` if configured    | `twilio` or `telnyx`: when both are configured, the one that places calls and sends texts. Calls and texts to either number are answered               |
+| `TITO_SMS`                                                                          | `true`                    | `false` turns text messages off, for example when the number cannot send them                                                                          |
 | `TITO_DEFAULT_CALLING_CODE`                                                         | none                      | Country calling code for phone numbers written without one, such as `1` or `44`. Without it, only numbers starting with `+` or `00` can be called      |
 | `TITO_SYNC_INTERVAL_MINUTES`                                                        | `5`                       | Minutes between background syncs of mailboxes and calendars. `0` turns background sync off                                                             |
 | `TITO_ATTACHMENT_MAX_MB`                                                            | `10`                      | Largest file that can be uploaded or attached. Larger attachments of synced emails are not saved. An email's attachments are limited to 20 MB in total |
@@ -762,15 +790,73 @@ and calendars, and add their phone number, in **My settings**.
   send email, and titoForce signs in to both before saving. Unless `TITO_ALLOW_PRIVATE_NETWORK` is set, passwords are
   only sent over TLS, and only the standard mail ports are allowed: 143 and 993 for IMAP, and 25, 465, 587 and 2525
   for SMTP.
+- **Shared inboxes** need no server configuration either. An administrator connects the shared address itself in My
+  settings, signed in as support@… through Gmail, Microsoft 365 or IMAP with an SMTP server: titoForce reads and sends
+  as that mailbox, not through someone's delegated access. Setup › _Shared inboxes_ then hands the mailbox to the
+  owner, who must be able to create activities and the cases or leads for unknown senders. Email from the last two
+  weeks is read again with the inbox's rules. Deleting the shared inbox gives the mailbox back to the owner as a
+  personal mailbox. Its conversations are deleted, but its email stays on the records.
 - **Twilio**: point the "A call comes in" webhook of a voice-capable number at
-  `<TITO_PUBLIC_URL>/api/telephony/twilio/voice` (HTTP POST). Twilio signs its requests over this URL, so
+  `<TITO_PUBLIC_URL>/api/telephony/twilio/voice`, and its "A message comes in" webhook at
+  `<TITO_PUBLIC_URL>/api/telephony/twilio/sms` (both HTTP POST). Twilio signs its requests over these URLs, so
   `TITO_PUBLIC_URL` must match the address configured in Twilio exactly.
-  - Click to call rings the person's own phone. Once they press 1, Twilio calls the customer from the company number.
+- **Telnyx**: create a TeXML application whose voice webhook is `<TITO_PUBLIC_URL>/api/telephony/telnyx/voice` and
+  status callback is `<TITO_PUBLIC_URL>/api/telephony/telnyx/status` (both POST), and a messaging profile whose inbound
+  webhook is `<TITO_PUBLIC_URL>/api/telephony/telnyx/sms`. Assign the number to both.
+  - `TITO_TELNYX_APP_ID` is the TeXML application's ID. `TITO_TELNYX_ACCOUNT_SID` is the Telnyx account's ID, a UUID
+    (not a Twilio `AC…` SID), and must be the account that owns the API key.
+  - `TITO_TELNYX_PUBLIC_KEY` is the base64 public key in Mission Control under _Account Settings › Keys &
+    Credentials › Public Key_. Telnyx signs the body of each webhook with it, and webhooks older than 5 minutes are
+    refused, so keep the server's clock accurate.
+  - Telnyx refuses texts that need more than 10 parts (1,530 characters, or 670 with emoji or letters outside the GSM
+    alphabet) unless the messaging profile splits long messages.
+- **Phone calls**, through either provider:
+  - Click to call rings the person's own phone. Once they press 1, the provider calls the customer from the company
+    number.
   - Calls to the company number ring the owner of the caller's record. Unknown callers, and owners without a phone
     number, fall back to the first administrator.
   - If voicemail answers a forwarded call, the call is logged as answered.
+- **Text messages** need a number that can send them, and in the United States a number registered for A2P 10DLC
+  (or a verified toll-free number): carriers block texts from unregistered local numbers. Each person can send 60
+  texts an hour, of up to 1,600 characters.
 - **Calendar links** list a person's meetings, calls and tasks from 90 days back to a year ahead. Calendar apps
   refresh subscriptions on their own schedule, often only every few hours.
+
+### File storage
+
+Files are kept in the database unless `TITO_FILE_STORAGE=s3`, which stores new files in a bucket of Amazon S3 or of
+an S3-compatible service such as MinIO, Cloudflare R2, Backblaze B2, Wasabi or Ceph.
+
+| Variable                                                                      | Default                                         | Purpose                                                                                                                                        |
+| ----------------------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TITO_FILE_STORAGE`                                                           | `database`                                      | `database` or `s3`: where new files are stored                                                                                                 |
+| `TITO_S3_BUCKET`                                                              | none                                            | The bucket. Required with `s3`                                                                                                                 |
+| `TITO_S3_REGION`                                                              | `AWS_REGION`, `AWS_DEFAULT_REGION`, `us-east-1` | The bucket's region. Cloudflare R2 uses `auto`                                                                                                 |
+| `TITO_S3_ENDPOINT`                                                            | Amazon S3                                       | The address of an S3-compatible service, such as `http://minio:9000` or `https://<account ID>.r2.cloudflarestorage.com`                        |
+| `TITO_S3_FORCE_PATH_STYLE`                                                    | `true` with an endpoint, otherwise `false`      | `true` addresses the bucket in the path (`<endpoint>/<bucket>/…`), `false` in the host name (`<bucket>.<endpoint>/…`)                          |
+| `TITO_S3_PREFIX`                                                              | none                                            | A folder for titoForce's objects in a shared bucket, such as `crm`                                                                             |
+| `TITO_S3_ACCESS_KEY_ID`, `TITO_S3_SECRET_ACCESS_KEY`, `TITO_S3_SESSION_TOKEN` | none                                            | An access key, with a session token for temporary credentials. Without one, the AWS default credential chain is used, such as an instance role |
+
+- **Objects** are named `<organization ID>/<record ID>/<file ID>` after the prefix, so organizations and sandboxes never
+  share or delete each other's objects. titoForce serves every download itself after checking record permissions, so
+  the bucket stays private and needs no public access, CORS rules or presigned URLs.
+- **Permissions**: `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject` on the objects under the prefix, and
+  `s3:ListBucket` on the bucket. Listing finds the files of deleted records and organizations, and a daily sweep
+  deletes objects left without a file, such as those of failed uploads, once they are an hour old.
+- **Existing files stay where they are.** The server reads files from both places, so new files go to the bucket as
+  soon as `TITO_FILE_STORAGE=s3` is set. To move the files already in the database, run
+  `npm run files -- migrate --to s3`. To go back, run `npm run files -- migrate --to database` with `TITO_S3_*` still
+  set, switch the server to `TITO_FILE_STORAGE=database`, then run the command again for the files uploaded
+  meanwhile. Until they are moved back, files in the bucket cannot be opened (HTTP 503).
+  - The command moves the files of every organization and sandbox, or of one with `--org <ID>`. Each file is moved
+    in its own transaction, so the server can keep running, and the command can be interrupted and run again.
+  - Files whose contents are missing, or whose object no longer matches the checksum recorded on upload, are left
+    where they are. The command lists them and exits with an error.
+- **Sandboxes**: _Full copy_ sandboxes read production's files in the bucket rather than copying them, and never
+  delete them. A file deleted in production can no longer be opened in sandboxes copied before. When files move back
+  to the database, sandboxes go first and get their own copy: `--org` then includes the organization's sandboxes,
+  and the organization waits while one of them is being created or refreshed. If one starts meanwhile, the command
+  stops: run it again once the sandbox is ready.
 
 ### PostgreSQL
 
@@ -821,10 +907,12 @@ apps/
     src/analytics/   reports, dashboards
     src/ai/          agent runtime, tools, providers (OpenAI-compatible, Anthropic, AWS Ergo), offline rules engine
     src/modules/     lead conversion, forecast, org chart, web forms, financial statements
-    src/integrations/ email (Gmail, Microsoft Graph, IMAP/SMTP), calendar sync and links, Twilio calls, files
+    src/integrations/ email (Gmail, Microsoft Graph, IMAP/SMTP), templates, open and click tracking, shared inboxes,
+                     calendar sync and links, Twilio and Telnyx calls and text messages, files (database or S3)
     src/seed/        standard objects, roles, apps, agents and the demo company
     src/i18n/        built-in translations of the standard objects and apps
-    src/cli/         database reset (`npm run db:reset`) and organizations (`npm run orgs`)
+    src/cli/         database reset (`npm run db:reset`), organizations (`npm run orgs`) and file storage
+                     (`npm run files`)
   web/      React 19, Vite, Tailwind CSS 4, TanStack Query, Recharts; interface text in src/i18n/messages/
   mobile/   Capacitor project for the iOS and Android apps
 packages/
@@ -870,9 +958,9 @@ npm run e2e         # builds the web app, then runs Playwright against a fresh d
 - **PostgreSQL**: to run the server tests or the end-to-end tests against PostgreSQL, set
   `TITO_TEST_DATABASE_URL=postgres://…` or `E2E_DATABASE_URL=postgres://…`. Tests create their own schemas and drop
   them when they finish.
-- **Integrations** are tested without the real providers. Server tests replace Google, Microsoft and Twilio with a
-  mocked `fetch`, and mail servers with fakes. End-to-end tests use a local SMTP relay, a local calendar server and
-  webhooks signed like Twilio's (`e2e/fakes.ts`).
+- **Integrations** are tested without the real providers. Server tests replace Google, Microsoft, Twilio, Telnyx and
+  S3 with a mocked `fetch`, and mail servers with fakes. End-to-end tests use a local SMTP relay, a local IMAP
+  mailbox, a local calendar server and webhooks signed like Twilio's (`e2e/fakes.ts`).
 - **CI**: GitHub Actions runs typechecks, the translation check and tests on Node 24 and 26, the server tests on
   PostgreSQL 17, and the Playwright suite. Screenshots and the Playwright report are uploaded as artifacts.
 
@@ -939,11 +1027,20 @@ npm run e2e         # builds the web app, then runs Playwright against a fresh d
 - **Mail servers and calendar addresses** that resolve to private, loopback, link-local or other reserved addresses
   are refused, including redirect targets, so people cannot use titoForce to reach internal services.
   `TITO_ALLOW_PRIVATE_NETWORK` lifts this check; do not set it in production.
-- **Twilio webhooks** are only accepted with a valid Twilio signature.
+- **Telephony webhooks** are only accepted with a valid signature: Twilio's, over the URL and the fields, or Telnyx's
+  Ed25519 signature over the body and a timestamp less than 5 minutes old.
+- **Email tracking** adds an image and links that work without signing in to tracked emails. Each email and link has
+  its own random token, and a link only leads to the address written in the email. Opens and clicks are counted at
+  most 120 times a minute per client IP. Tell recipients about tracking where the law requires it (in the EU, for
+  example, tracking pixels generally need consent).
 - **Calendar links** contain a secret token and work without signing in: anyone with a link can see that person's
   schedule. People can replace or turn off their link in My settings.
 - **Files** follow record permissions: people see the files of records they can read, and upload or delete files on
-  records they can edit. Files are stored in the database.
+  records they can edit. Files are stored in the database, or in S3 storage, where the bucket should stay private:
+  titoForce never links to it directly.
+- **Shared inboxes**: members see every email of their inboxes, with its sender, text and attachment names, even when
+  it is logged on a record their role cannot read. Opening that record or its files, and replying, still need access
+  to the record.
 
 ## What is not there yet
 
@@ -951,8 +1048,9 @@ titoForce covers the core of each product area but none of these products in ful
 
 - **Lead conversion recovery**: if the server stops during conversion, its database claim remains. Before deleting the
   corresponding row from `lead_conversion_claims`, check the lead and any partially created records.
-- **Integrations**: Twilio is the only telephony provider, and there is no SMS. Email has no templates, open or click
-  tracking, or shared team inboxes. Files are stored in the database rather than in object storage such as S3.
+- **Integrations**: emails and templates are plain text, without formatting or images. Shared inboxes have no
+  assignment rules or round robin. Text messages cannot carry pictures, and calls are neither recorded nor made from
+  the browser.
 - **Sales and finance**: multi-currency, territories, CPQ pricing rules.
 - **Operations (ERP)**:
   - Invoices, bills and payments are not posted to the general ledger automatically; journal entries are entered
@@ -967,7 +1065,7 @@ titoForce covers the core of each product area but none of these products in ful
     need a shared message bus.
   - Deployments add and update components in production but never delete them, and they cannot be undone.
   - Organizations are managed with `npm run orgs`; there is no operator console.
-  - Only the default organization can use the server's SMTP relay and Twilio number. The mailboxes and calendars of
+  - Only the default organization can use the server's SMTP relay and phone number. The mailboxes and calendars of
     other organizations only sync while the organization is in use (see [Organizations](#organizations)).
 - **Mobile**: offline data, push notifications, app store releases, and single sign-on in the iOS and Android apps.
   The iOS and Android projects have not been built and tested on devices yet.

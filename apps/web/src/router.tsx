@@ -51,6 +51,9 @@ const SetupApprovalProcesses = lazy(() => import('./pages/setup/ApprovalProcesse
 const SetupAgents = lazy(() => import('./pages/setup/Agents.tsx'));
 const SetupRuns = lazy(() => import('./pages/setup/Runs.tsx'));
 const SetupIntegrations = lazy(() => import('./pages/setup/Integrations.tsx'));
+const SetupEmailTemplates = lazy(() => import('./pages/setup/EmailTemplates.tsx'));
+const SetupSharedInboxes = lazy(() => import('./pages/setup/SharedInboxes.tsx'));
+const SharedInbox = lazy(() => import('./pages/SharedInbox.tsx'));
 const SetupTranslations = lazy(() => import('./pages/setup/Translations.tsx'));
 const SetupSandboxes = lazy(() => import('./pages/setup/Sandboxes.tsx'));
 const SetupSandboxDeploy = lazy(() => import('./pages/setup/Sandboxes.tsx').then((m) => ({ default: m.SandboxDeploy })));
@@ -83,6 +86,8 @@ export const router = createBrowserRouter([
           { path: 'agents', element: page(Agents) },
           { path: 'agents/:agentId', element: page(Agents) },
           { path: 'approvals', element: page(Approvals) },
+          { path: 'inbox', element: page(SharedInbox) },
+          { path: 'inbox/:id', element: page(SharedInbox) },
           { path: 'settings', element: page(Settings) },
           {
             path: 'setup',
@@ -101,6 +106,8 @@ export const router = createBrowserRouter([
               { path: 'agents', element: page(SetupAgents) },
               { path: 'runs', element: page(SetupRuns) },
               { path: 'integrations', element: page(SetupIntegrations) },
+              { path: 'email-templates', element: page(SetupEmailTemplates) },
+              { path: 'shared-inboxes', element: page(SetupSharedInboxes) },
               { path: 'translations', element: page(SetupTranslations) },
               { path: 'sandboxes', element: page(SetupSandboxes) },
               { path: 'sandboxes/:id', element: page(SetupSandboxDeploy) },

@@ -1,0 +1,51 @@
+import type { Translation } from '../../index.ts';
+
+export default {
+  form: 'Modelo de e-mail',
+  new: 'Novo modelo',
+  newShared: 'Novo modelo da organização',
+  newPersonal: 'Novo modelo pessoal',
+  editTitle: 'Editar {name}',
+  edit: 'Editar {name}',
+  delete: 'Excluir {name}',
+  deleteTitle: 'Excluir {name}?',
+  deleteMessage: 'As pessoas não poderão mais escrever e-mails com este modelo. Os e-mails já escritos com ele não são alterados.',
+  saved: 'Modelo {name} salvo',
+  deleted: 'Modelo {name} excluído',
+  object: 'Disponível em',
+  objectHelp: 'O modelo é oferecido nesses registros e pode usar os campos deles.',
+  anyObject: 'Qualquer registro',
+  placeholders: 'Os espaços reservados são preenchidos quando alguém escolhe o modelo:',
+  placeholderRecord: 'um campo do registro',
+  placeholderRelated: 'um campo de um registro ao qual ele faz referência (aqui, a conta)',
+  placeholderRecipient: 'o contato ou lead que recebe o e-mail',
+  placeholderPeople: 'o proprietário do registro e você, o remetente',
+  placeholderHidden: 'Os campos que o remetente não tem permissão para ver ficam vazios.',
+  emptyShared: 'Nenhum modelo da organização ainda',
+  emptyPersonal: 'Nenhum modelo pessoal ainda',
+  emptyHelp: 'Os modelos preenchem o assunto e a mensagem de um e-mail com os campos de um registro.',
+  listShared: 'Modelos da organização',
+  listPersonal: 'Seus modelos',
+
+  setup: {
+    title: 'Modelos de e-mail',
+    subtitle: 'Modelos que todos podem usar para escrever e-mails. As pessoas também mantêm os próprios modelos em Minhas configurações.',
+  },
+  personal: {
+    title: 'Seus modelos de e-mail',
+    help: 'Somente você pode ver e usar estes modelos. Os modelos da sua organização também são oferecidos.',
+  },
+
+  picker: {
+    button: 'Modelos',
+    shared: 'Organização',
+    personal: 'Seus',
+    empty: 'Nenhum modelo para este registro ainda.',
+    manage: 'Gerenciar seus modelos',
+    loading: 'Preenchendo o modelo…',
+    replaceTitle: 'Substituir seu rascunho?',
+    replaceMessage: 'O assunto e a mensagem que você escreveu serão substituídos pelo modelo.',
+    replace: 'Substituir',
+    using: 'Com base no modelo {name}',
+  },
+} satisfies Translation['emailTemplates'];

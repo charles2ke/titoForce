@@ -737,6 +737,7 @@ const glossary: Record<string, string> = {
   'field.activity.type.label': 'Type',
   'picklist.activity.type.Call': 'Appel',
   'picklist.activity.type.Email': 'E-mail',
+  'picklist.activity.type.SMS': 'SMS',
   'picklist.activity.type.Meeting': 'Réunion',
   'picklist.activity.type.Task': 'Tâche',
   'picklist.activity.type.Note': 'Note',

@@ -4,6 +4,7 @@ import type { IntegrationsConfig } from '../config.ts';
 import { type Db, parseJson } from '../db/database.ts';
 import { badRequest, conflict, newId, notFound, nowIso } from '../util.ts';
 import { type SecretBox, sha256 } from './crypto.ts';
+import type { AccountInbox } from './inboxes.ts';
 import {
   assertOAuthConfigured,
   authorizationUrl,
@@ -68,6 +69,8 @@ export interface Account {
   lastError: string | null;
   createdAt: string;
   sealed: string | null;
+  /** Set when the mailbox is a shared inbox. */
+  inbox: AccountInbox | null;
 }
 
 interface AccountRow {
@@ -83,9 +86,14 @@ interface AccountRow {
   last_sync_at: string | null;
   last_error: string | null;
   created_at: string;
+  inbox_id: string | null;
+  inbox_name: string | null;
+  inbox_created_at: string | null;
 }
 
-const SELECT = 'SELECT id, user_id, provider, label, address, settings, credentials, sync_state, status, last_sync_at, last_error, created_at FROM connected_accounts';
+const SELECT = `SELECT a.id, a.user_id, a.provider, a.label, a.address, a.settings, a.credentials, a.sync_state, a.status, a.last_sync_at, a.last_error, a.created_at,
+    i.id AS inbox_id, i.name AS inbox_name, i.created_at AS inbox_created_at
+  FROM connected_accounts a LEFT JOIN shared_inboxes i ON i.account_id = a.id`;
 const STATE_TTL_MS = 10 * 60 * 1000;
 
 /** Addresses of all users and connected mailboxes: colleagues, never matched as customers. */
@@ -107,6 +115,7 @@ const toAccount = (r: AccountRow): Account => ({
   lastError: r.last_error,
   createdAt: r.created_at,
   sealed: r.credentials,
+  inbox: r.inbox_id ? { id: r.inbox_id, name: r.inbox_name ?? '', createdAt: r.inbox_created_at ?? r.created_at } : null,
 });
 
 export interface NewAccount {
@@ -143,7 +152,7 @@ export class AccountService {
   }
 
   async get(id: string): Promise<Account | undefined> {
-    const row = await this.db.get<AccountRow>(`${SELECT} WHERE id = ?`, [id]);
+    const row = await this.db.get<AccountRow>(`${SELECT} WHERE a.id = ?`, [id]);
     return row ? toAccount(row) : undefined;
   }
 
@@ -155,11 +164,11 @@ export class AccountService {
   }
 
   async list(userId: string): Promise<Account[]> {
-    return (await this.db.all<AccountRow>(`${SELECT} WHERE user_id = ? ORDER BY created_at`, [userId])).map(toAccount);
+    return (await this.db.all<AccountRow>(`${SELECT} WHERE a.user_id = ? ORDER BY a.created_at`, [userId])).map(toAccount);
   }
 
   async all(): Promise<Account[]> {
-    return (await this.db.all<AccountRow>(`${SELECT} ORDER BY created_at`)).map(toAccount);
+    return (await this.db.all<AccountRow>(`${SELECT} ORDER BY a.created_at`)).map(toAccount);
   }
 
   capabilities(a: Account): Capabilities {
@@ -188,6 +197,7 @@ export class AccountService {
       lastSyncAt: a.lastSyncAt,
       lastError: a.lastError,
       createdAt: a.createdAt,
+      inbox: a.inbox ? { id: a.inbox.id, name: a.inbox.name } : null,
     };
   }
 
@@ -216,6 +226,9 @@ export class AccountService {
 
   async update(userId: string, id: string, patch: AccountPatch): Promise<Account> {
     const a = await this.own(userId, id);
+    if (a.inbox && (patch.syncEmail !== undefined || patch.syncCalendar !== undefined || patch.unmatched !== undefined)) {
+      throw conflict(`This mailbox is the shared inbox "${a.inbox.name}": change it in Setup › Shared inboxes`);
+    }
     const caps = this.capabilities(a);
     if (patch.syncEmail && !caps.syncEmail) throw badRequest('This account cannot sync email');
     if (patch.syncCalendar && !caps.calendar) throw badRequest('This account cannot sync a calendar');
@@ -252,6 +265,7 @@ export class AccountService {
 
   async remove(userId: string, id: string): Promise<void> {
     const a = await this.own(userId, id);
+    if (a.inbox) throw conflict(`This mailbox is the shared inbox "${a.inbox.name}": delete the inbox in Setup › Shared inboxes first`);
     if (a.provider === 'google' && a.sealed) {
       try {
         const creds = await this.credentials<OAuthCredentials>(a);
@@ -304,7 +318,7 @@ export class AccountService {
       throw badRequest('No mail or calendar access was granted. Connect again and allow the requested permissions.');
     }
 
-    const existing = await this.db.get<AccountRow>(`${SELECT} WHERE user_id = ? AND provider = ? AND address = ?`, [userId, provider, identity.email]);
+    const existing = await this.db.get<AccountRow>(`${SELECT} WHERE a.user_id = ? AND a.provider = ? AND a.address = ?`, [userId, provider, identity.email]);
     if (existing) {
       const a = toAccount(existing);
       let refreshToken = creds.refreshToken;

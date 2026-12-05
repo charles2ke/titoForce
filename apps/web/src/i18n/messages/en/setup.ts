@@ -24,6 +24,10 @@ export default {
     /** Setup page where administrators translate object, field, picklist, layout and app labels. */
     translations: 'Translations',
     integrations: 'Email, Calendar & Phone',
+    /** Setup page for the organization's email templates. */
+    emailTemplates: 'Email Templates',
+    /** Setup page for mailboxes a team works in together (support@, sales@). */
+    sharedInboxes: 'Shared Inboxes',
     automations: 'Automations',
     approvalProcesses: 'Approval Processes',
     runs: 'Run History',

@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { assertSetup } from '../platform/principal.ts';
 import { downloadContentType } from '../integrations/attachments.ts';
 import { errorMessage, stateOrganization } from '../integrations/oauth.ts';
-import type { TwilioParams } from '../integrations/telephony.ts';
+import type { WebhookParams } from '../integrations/telephony.ts';
 import type { IntegrationService } from '../integrations/index.ts';
 import type { Services } from '../services.ts';
 import type { Platform } from '../tenancy/platform.ts';
@@ -26,7 +26,7 @@ const userIdOf = (req: FastifyRequest): string => {
   return a.user.id;
 };
 
-const formBody = (body: unknown): TwilioParams => (body && typeof body === 'object' && !Array.isArray(body) ? { ...(body as TwilioParams) } : {});
+const formBody = (body: unknown): WebhookParams => (body && typeof body === 'object' && !Array.isArray(body) ? { ...(body as WebhookParams) } : {});
 
 /** Email, calendars, calls and files. */
 export function integrationRoutes(app: FastifyInstance, s: Services, platform: Platform): void {
@@ -211,22 +211,55 @@ export function integrationRoutes(app: FastifyInstance, s: Services, platform: P
 
   app.get('/api/calls/:id', async (req) => integrations().telephony.get(principalOf(req), params(req).id!));
 
-  // ---------- Twilio webhooks (form posts signed with the auth token) ----------
+  // ---------- text messages ----------
 
-  const twilio = (path: string, handle: (q: Record<string, string | undefined>, body: TwilioParams) => Promise<string | void>) =>
+  app.post('/api/sms', async (req, reply) => {
+    const result = await integrations().sms.send(principalOf(req), parse(schemas.sendSms, req.body));
+    reply.code(201);
+    return result;
+  });
+
+  // ---------- telephony webhooks ----------
+
+  const xmlReply = (reply: FastifyReply, body: string | void) => reply.header('content-type', 'text/xml; charset=utf-8').send(body ?? EMPTY_TWIML);
+  const header = (req: FastifyRequest, name: string): string | undefined => {
+    const value = req.headers[name];
+    return Array.isArray(value) ? value[0] : value;
+  };
+  const invalidSignature = () => new AppError(403, 'invalid_signature', 'The request signature is not valid');
+  const smsHook = (path: string) => path === 'sms' || path === 'sms-status';
+
+  // Twilio: form posts signed with the auth token (HMAC of the URL and the fields).
+  const twilio = (path: string, handle: (q: Record<string, string | undefined>, body: WebhookParams) => Promise<string | void>) =>
     app.post(`/api/telephony/twilio/${path}`, { config: { webhook: true }, bodyLimit: 64 * 1024 }, async (req, reply: FastifyReply) => {
-      if (!integrations().telephony.configured) throw notFound('Not found');
+      const { telephony, sms } = integrations();
+      if (!telephony.accepts('twilio') || (smsHook(path) && !sms.accepts('twilio'))) throw notFound('Not found');
       const body = formBody(req.body);
-      const signature = req.headers['x-twilio-signature'];
-      if (!integrations().telephony.verify(req.url, body, Array.isArray(signature) ? signature[0] : signature)) {
-        throw new AppError(403, 'invalid_signature', 'The request signature is not valid');
-      }
-      const twiml = (await handle(query(req), body)) ?? EMPTY_TWIML;
-      return reply.header('content-type', 'text/xml; charset=utf-8').send(twiml);
+      if (!telephony.verifyTwilio(req.url, body, header(req, 'x-twilio-signature'))) throw invalidSignature();
+      return xmlReply(reply, await handle(query(req), body));
     });
 
-  twilio('voice', (_q, body) => integrations().telephony.voice(body));
-  twilio('bridge', (q, body) => integrations().telephony.bridge(q.call, body.Digits));
-  twilio('dial-status', (q, body) => integrations().telephony.dialStatus(q.call, body));
-  twilio('status', (q, body) => integrations().telephony.status(q.call, q.leg, body));
+  twilio('voice', (_q, body) => integrations().telephony.voice('twilio', body));
+  twilio('bridge', (q, body) => integrations().telephony.bridge('twilio', q.call, body));
+  twilio('dial-status', (q, body) => integrations().telephony.dialStatus('twilio', q.call, body));
+  twilio('status', (q, body) => integrations().telephony.status('twilio', q.call, q.leg, body));
+  twilio('sms', (_q, body) =>
+    integrations().sms.receive('twilio', { messageId: body.MessageSid, from: body.From, to: body.To, text: body.Body, media: Number(body.NumMedia) || 0 }),
+  );
+  twilio('sms-status', (q, body) => integrations().sms.twilioStatus(q.sms, body));
+
+  // Telnyx: TeXML form posts and messaging JSON events, signed with Telnyx's Ed25519 key (`timestamp|body`, not the URL).
+  const telnyx = (path: string, handle: (q: Record<string, string | undefined>, body: unknown) => Promise<string | void>) =>
+    app.post(`/api/telephony/telnyx/${path}`, { config: { webhook: true }, bodyLimit: 64 * 1024 }, async (req, reply: FastifyReply) => {
+      const { telephony, sms } = integrations();
+      if (!telephony.accepts('telnyx') || (smsHook(path) && !sms.accepts('telnyx'))) throw notFound('Not found');
+      if (!telephony.verifyTelnyx(req.rawBody ?? '', header(req, 'telnyx-timestamp'), header(req, 'telnyx-signature-ed25519'))) throw invalidSignature();
+      return xmlReply(reply, await handle(query(req), req.body));
+    });
+
+  telnyx('voice', (_q, body) => integrations().telephony.voice('telnyx', formBody(body)));
+  telnyx('bridge', (q, body) => integrations().telephony.bridge('telnyx', q.call, formBody(body)));
+  telnyx('dial-status', (q, body) => integrations().telephony.dialStatus('telnyx', q.call, formBody(body)));
+  telnyx('status', (q, body) => integrations().telephony.status('telnyx', q.call, q.leg, formBody(body)));
+  telnyx('sms', (q, body) => integrations().sms.telnyxEvent(q.sms, body));
 }

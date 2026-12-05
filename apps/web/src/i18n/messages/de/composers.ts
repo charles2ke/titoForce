@@ -21,6 +21,8 @@ export default {
     recordFiles: 'Dateien dieses Datensatzes',
     logOnly: 'Nur protokollieren',
     logOnlyHelp: 'E-Mail protokollieren, ohne sie zu senden',
+    track: 'Öffnungen und Klicks nachverfolgen',
+    sharedInboxes: 'Gemeinsame Posteingänge',
     send: 'Senden',
     log: 'E-Mail protokollieren',
     sent: 'E-Mail gesendet',
@@ -56,6 +58,18 @@ export default {
     subjectPlaceholder: 'Betreff des Anrufs',
     log: 'Anruf protokollieren',
     logged: 'Anruf protokolliert',
+  },
+
+  sms: {
+    formLabel: 'Eine SMS senden',
+    to: 'An',
+    message: 'Nachricht',
+    messagePlaceholder: 'Schreiben Sie eine SMS',
+    length: '{count}/{max}',
+    lengthHelp: 'Lange Texte werden in mehrere Nachrichten aufgeteilt, die jeweils einzeln abgerechnet werden.',
+    from: 'Versand von {number}; Antworten werden hier protokolliert.',
+    send: 'SMS senden',
+    sent: 'SMS gesendet',
   },
 
   meeting: {

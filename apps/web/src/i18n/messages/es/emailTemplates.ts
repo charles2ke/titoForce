@@ -1,0 +1,51 @@
+import type { Translation } from '../../index.ts';
+
+export default {
+  form: 'Plantilla de correo',
+  new: 'Nueva plantilla',
+  newShared: 'Nueva plantilla de la organización',
+  newPersonal: 'Nueva plantilla personal',
+  editTitle: 'Editar {name}',
+  edit: 'Editar {name}',
+  delete: 'Eliminar {name}',
+  deleteTitle: '¿Eliminar {name}?',
+  deleteMessage: 'Ya no se podrán escribir correos a partir de ella. Los correos ya escritos con ella no cambian.',
+  saved: 'Se ha guardado la plantilla {name}',
+  deleted: 'Se ha eliminado la plantilla {name}',
+  object: 'Disponible en',
+  objectHelp: 'La plantilla se ofrece en estos registros y puede usar sus campos.',
+  anyObject: 'Cualquier registro',
+  placeholders: 'Los marcadores se rellenan cuando alguien elige la plantilla:',
+  placeholderRecord: 'un campo del registro',
+  placeholderRelated: 'un campo de un registro al que hace referencia (aquí, la cuenta)',
+  placeholderRecipient: 'el contacto o prospecto al que va dirigido el correo',
+  placeholderPeople: 'el propietario del registro y usted, el remitente',
+  placeholderHidden: 'Los campos que el remitente no tiene permiso para ver quedan vacíos.',
+  emptyShared: 'Todavía no hay plantillas de la organización',
+  emptyPersonal: 'Todavía no hay plantillas personales',
+  emptyHelp: 'Las plantillas rellenan el asunto y el mensaje de un correo con los campos de un registro.',
+  listShared: 'Plantillas de la organización',
+  listPersonal: 'Sus plantillas',
+
+  setup: {
+    title: 'Plantillas de correo',
+    subtitle: 'Plantillas a partir de las que todos pueden escribir correos. Además, cada persona puede tener sus propias plantillas en Mi configuración.',
+  },
+  personal: {
+    title: 'Sus plantillas de correo',
+    help: 'Solo usted puede verlas y usarlas. También se le ofrecen las plantillas de su organización.',
+  },
+
+  picker: {
+    button: 'Plantillas',
+    shared: 'De la organización',
+    personal: 'Personales',
+    empty: 'Todavía no hay plantillas para este registro.',
+    manage: 'Gestionar sus plantillas',
+    loading: 'Rellenando la plantilla…',
+    replaceTitle: '¿Sustituir su borrador?',
+    replaceMessage: 'La plantilla sustituye el asunto y el mensaje que ha escrito.',
+    replace: 'Sustituir',
+    using: 'A partir de la plantilla {name}',
+  },
+} satisfies Translation['emailTemplates'];

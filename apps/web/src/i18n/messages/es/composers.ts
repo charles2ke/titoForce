@@ -21,6 +21,8 @@ export default {
     recordFiles: 'Archivos de este registro',
     logOnly: 'Solo registrar',
     logOnlyHelp: 'Registrar el correo sin enviarlo',
+    track: 'Hacer seguimiento de aperturas y clics',
+    sharedInboxes: 'Bandejas compartidas',
     send: 'Enviar',
     log: 'Registrar correo',
     sent: 'Correo enviado',
@@ -56,6 +58,18 @@ export default {
     subjectPlaceholder: 'Asunto de la llamada',
     log: 'Registrar llamada',
     logged: 'Llamada registrada',
+  },
+
+  sms: {
+    formLabel: 'Enviar un SMS',
+    to: 'Para',
+    message: 'Mensaje',
+    messagePlaceholder: 'Escriba un mensaje de texto',
+    length: '{count}/{max}',
+    lengthHelp: 'Los textos largos se dividen en varios mensajes, que se facturan por separado.',
+    from: 'Se envía desde el {number}; las respuestas se registran aquí.',
+    send: 'Enviar SMS',
+    sent: 'SMS enviado',
   },
 
   meeting: {

@@ -663,9 +663,10 @@ export interface TimelineItem {
   status?: string;
   dueDate?: string | null;
   changes?: { field: string; label: string; from: unknown; to: unknown }[];
-  /** Activities logged from email, calls and meetings carry their details. */
+  /** Activities logged from email, calls, text messages and meetings carry their details. */
   email?: EmailDetails;
   call?: CallDetails;
+  sms?: SmsDetails;
   meeting?: MeetingDetails;
   attachments?: AttachmentRef[];
 }
@@ -706,6 +707,8 @@ export interface ConnectedAccountDTO {
   lastSyncAt: string | null;
   lastError: string | null;
   createdAt: string;
+  /** The shared inbox this mailbox is (its settings are changed in Setup, and it can't be disconnected meanwhile). */
+  inbox: { id: string; name: string } | null;
 }
 
 export interface MailSyncStats {
@@ -736,13 +739,23 @@ export interface IntegrationStatus {
   /** How mail sent by the current user is delivered: their own connected account, the organization relay, or only logged. */
   email: { mode: 'account' | 'relay' | 'log'; accountId: string | null; from: string | null };
   oauth: { google: boolean; microsoft: boolean };
-  /** Click-to-call needs Twilio on the server and the user's own phone number. */
-  telephony: { twilio: boolean; phone: string | null; ready: boolean; number: string | null };
+  /**
+   * Click-to-call needs a telephony provider (Twilio or Telnyx) on the server and the user's own phone number; text
+   * messages need only the provider.
+   */
+  telephony: { provider: TelephonyProvider | null; phone: string | null; ready: boolean; number: string | null; sms: boolean };
+  /** The organization lets emails be sent with open and click tracking. */
+  emailTracking: boolean;
+  /** Shared inboxes the user works in (they can send from them). */
+  inboxes: SharedInboxRef[];
   calendarFeed: { enabled: boolean };
   syncIntervalMinutes: number;
   attachmentMaxBytes: number;
   allowPrivateNetwork: boolean;
 }
+
+export type TelephonyProvider = 'twilio' | 'telnyx';
+export type FileStorageBackend = 'database' | 's3';
 
 export interface AdminIntegrationStatus {
   publicUrl: string;
@@ -750,11 +763,22 @@ export interface AdminIntegrationStatus {
   smtpRelay: { configured: boolean; from: string | null };
   google: boolean;
   microsoft: boolean;
-  twilio: { configured: boolean; number: string | null; inboundWebhook: string; statusWebhook: string };
+  /** The provider of click-to-call and text messages; inbound calls and messages reach either configured provider. */
+  telephonyProvider: TelephonyProvider | null;
+  twilio: { configured: boolean; number: string | null; inboundWebhook: string; statusWebhook: string; smsWebhook: string };
+  telnyx: { configured: boolean; number: string | null; voiceWebhook: string; statusWebhook: string; smsWebhook: string };
+  sms: boolean;
+  emailTracking: boolean;
+  /** Where new files are stored, and how many files each backend holds. */
+  fileStorage: { backend: FileStorageBackend; bucket: string | null; endpoint: string | null; files: Record<FileStorageBackend, number> };
   oauthRedirects: { google: string; microsoft: string };
   syncIntervalMinutes: number;
   attachmentMaxBytes: number;
   accounts: { provider: IntegrationProvider; total: number; failing: number }[];
+}
+
+export interface IntegrationSettingsInput {
+  emailTracking?: boolean;
 }
 
 export interface AttachmentRef {
@@ -786,6 +810,22 @@ export interface EmailDetails {
   sentAt: string;
   messageId: string | null;
   provider: string;
+  /** Opens and clicks of an email sent with tracking (null: not tracked). */
+  tracking?: EmailTracking | null;
+  /** The shared inbox the email was sent from or received in. */
+  inbox?: SharedInboxRef | null;
+}
+
+/**
+ * Opens are counted when the recipient's mail program loads the email's images; some load them for privacy or security
+ * scanning without anyone reading (opens and clicks are then too high), others never do.
+ */
+export interface EmailTracking {
+  opens: number;
+  firstOpenedAt: string | null;
+  lastOpenedAt: string | null;
+  clicks: number;
+  links: { url: string; clicks: number; lastClickedAt: string | null }[];
 }
 
 export type CallStatus = 'queued' | 'ringing' | 'in-progress' | 'completed' | 'busy' | 'no-answer' | 'failed' | 'canceled' | 'logged';
@@ -794,7 +834,7 @@ export interface CallDetails {
   id: string;
   direction: 'inbound' | 'outbound';
   status: CallStatus;
-  provider: 'twilio' | 'manual';
+  provider: TelephonyProvider | 'manual';
   from: string | null;
   to: string | null;
   durationSeconds: number | null;
@@ -802,6 +842,36 @@ export interface CallDetails {
   startedAt: string;
   endedAt: string | null;
 }
+
+/** queued → sent → delivered on the way out (or undelivered/failed); received for inbound messages. */
+export type SmsStatus = 'queued' | 'sent' | 'delivered' | 'undelivered' | 'failed' | 'received';
+
+export interface SmsDetails {
+  id: string;
+  direction: 'inbound' | 'outbound';
+  status: SmsStatus;
+  provider: TelephonyProvider;
+  from: string;
+  to: string;
+  /** Why the message was not delivered. */
+  error: string | null;
+  sentAt: string;
+}
+
+export interface SendSmsRequest {
+  recordId: string;
+  /** The number to text (international format, or national with the server's default calling code). */
+  to: string;
+  body: string;
+}
+
+export interface SendSmsResult {
+  activityId: string;
+  sms: SmsDetails;
+}
+
+/** Longest text message accepted (providers split longer texts into several billed segments). */
+export const SMS_MAX_LENGTH = 1600;
 
 export interface MeetingDetails {
   start: string | null;
@@ -828,7 +898,7 @@ export interface SendEmailRequest {
   cc?: string[];
   subject: string;
   body: string;
-  /** Mailbox to send from (default: the user's first mailbox that can send, then the organization relay). */
+  /** Mailbox to send from (default: the user's first mailbox that can send, then the organization relay); may be a shared inbox's. */
   accountId?: string | null;
   /** Activity id of the email being answered (sets the threading headers). */
   inReplyTo?: string | null;
@@ -837,6 +907,10 @@ export interface SendEmailRequest {
   attachmentIds?: string[];
   /** Record the email without sending it. */
   logOnly?: boolean;
+  /** Count opens and clicks (only when the organization allows tracking; default: on when allowed). */
+  track?: boolean;
+  /** The template the email was written from. */
+  templateId?: string | null;
 }
 
 export interface SendEmailResult {
@@ -844,6 +918,144 @@ export interface SendEmailResult {
   status: 'sent' | 'logged';
   via: 'account' | 'relay' | 'log';
   from: string;
+  tracked: boolean;
+}
+
+// ---------- Email templates ----------
+
+export interface EmailTemplateDTO {
+  id: string;
+  name: string;
+  /** Object whose fields the template uses ({{ record.field }}); null: any record. */
+  object: string | null;
+  subject: string;
+  body: string;
+  /** Organization templates are managed in Setup and offered to everyone; the others are the user's own. */
+  shared: boolean;
+  ownerId: string | null;
+  canEdit: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EmailTemplateInput {
+  name: string;
+  /** Omitted when updating: unchanged. */
+  object?: string | null;
+  subject: string;
+  body: string;
+  /** Create an organization template (needs Setup access). Cannot change later. */
+  shared?: boolean;
+}
+
+/**
+ * A template filled in for a record: {{ record.* }}, {{ related.<lookup field>.* }}, {{ owner.* }}, {{ user.* }} and
+ * {{ recipient.* }} are replaced (fields the user cannot see stay empty).
+ */
+export interface RenderedEmailTemplate {
+  subject: string;
+  body: string;
+}
+
+// ---------- Shared inboxes ----------
+
+export interface SharedInboxRef {
+  id: string;
+  name: string;
+  address: string | null;
+  accountId: string;
+}
+
+export interface SharedInboxDTO extends SharedInboxRef {
+  provider: IntegrationProvider;
+  status: 'active' | 'error';
+  lastSyncAt: string | null;
+  lastError: string | null;
+  /** Mail is synced as the owner, who also owns the leads or cases created for unknown senders (not while deactivated). */
+  owner: { id: string; name: string; active: boolean };
+  /** Senders matching no record become a lead or a case. */
+  unmatched: 'lead' | 'case';
+  members: { id: string; name: string }[];
+  openConversations: number;
+  createdAt: string;
+}
+
+export interface SharedInboxInput {
+  name: string;
+  ownerId: string;
+  unmatched: 'lead' | 'case';
+  memberIds: string[];
+}
+
+export interface CreateSharedInboxRequest extends SharedInboxInput {
+  /** One of the user's own connected mailboxes; it is moved to the organization. */
+  accountId: string;
+}
+
+export type ConversationStatus = 'open' | 'done';
+
+export interface InboxConversationDTO {
+  id: string;
+  inbox: { id: string; name: string };
+  subject: string;
+  /** The outside party of the conversation. */
+  counterpart: string | null;
+  counterpartName: string | null;
+  status: ConversationStatus;
+  assignee: { id: string; name: string } | null;
+  /** The record the messages are logged on (null when it was deleted or the user can't see it). */
+  record: { id: string; object: string; name: string } | null;
+  messageCount: number;
+  lastDirection: 'inbound' | 'outbound';
+  lastMessageAt: string;
+}
+
+export interface InboxMessageDTO {
+  id: string;
+  /** The email activity (deleted emails leave the conversation). */
+  activityId: string;
+  direction: 'inbound' | 'outbound';
+  from: string;
+  fromName: string | null;
+  to: string[];
+  cc: string[];
+  subject: string;
+  body: string;
+  sentAt: string;
+  attachments: AttachmentRef[];
+}
+
+export interface InboxConversationDetail extends InboxConversationDTO {
+  messages: InboxMessageDTO[];
+  /** Who the conversation can be assigned to: the inbox's owner and members who are active. */
+  assignees: { id: string; name: string }[];
+}
+
+export interface ConversationUpdate {
+  status?: ConversationStatus;
+  /** null unassigns. */
+  assigneeId?: string | null;
+}
+
+export interface ConversationQuery {
+  inboxId?: string;
+  status?: ConversationStatus;
+  /** me: assigned to the current user; none: unassigned. */
+  assignee?: 'me' | 'none' | 'any';
+  /** The next page: conversations whose last message is older than this (100 per page, newest first). */
+  before?: string;
+  /** With `before`: the id of the last conversation listed, so that those with the same time are not skipped. */
+  beforeId?: string;
+}
+
+/** Answers the customer from the inbox's address (the reply goes to the sender of the latest message from outside). */
+export interface InboxReplyRequest {
+  body: string;
+  cc?: string[];
+  attachmentIds?: string[];
+  track?: boolean;
+  /** Also marks the conversation done. */
+  done?: boolean;
 }
 
 export interface ImapAccountRequest {

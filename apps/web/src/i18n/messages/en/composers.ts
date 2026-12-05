@@ -39,6 +39,10 @@ export default {
     logOnly: 'Log only',
     /** Tooltip of email.logOnly. */
     logOnlyHelp: 'Record the email without sending it',
+    /** Switch: count when the email is opened and its links are clicked. */
+    track: 'Track opens and clicks',
+    /** Heading of the shared inboxes in the list of mailboxes to send from. */
+    sharedInboxes: 'Shared inboxes',
     /** Button: send the email. */
     send: 'Send',
     /** Button when sending is not set up: save on the record an email sent elsewhere. */
@@ -47,7 +51,7 @@ export default {
     logged: 'Email logged',
   },
 
-  /** Placing a call through titoForce (Twilio), and logging a past call. */
+  /** Placing a call through titoForce (Twilio or Telnyx), and logging a past call. */
   call: {
     phoneNumber: 'Phone number',
     /** Button: call the number. */
@@ -94,6 +98,26 @@ export default {
     /** Button: save the call on the record. */
     log: 'Log call',
     logged: 'Call logged',
+  },
+
+  /** Sending a text message (SMS) through titoForce. */
+  sms: {
+    /** Accessible name of the form. */
+    formLabel: 'Send a text message',
+    /** Field: the phone number the text is sent to. */
+    to: 'To',
+    /** Field: the text of the message. */
+    message: 'Message',
+    messagePlaceholder: 'Write a text message',
+    /** Characters written and the most allowed; {count} and {max} are numbers. */
+    length: '{count}/{max}',
+    /** Tooltip of sms.length. */
+    lengthHelp: 'Long texts are split into several messages, each billed separately.',
+    /** {number} is the organization's phone number the text is sent from. */
+    from: 'Sent from {number}; replies are logged here.',
+    /** Button: send the text message. */
+    send: 'Send text',
+    sent: 'Text message sent',
   },
 
   meeting: {

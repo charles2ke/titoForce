@@ -1,23 +1,24 @@
-import type { CallDetails, CrmRecord, EmailDetails, MeetingDetails, ObjectDef, RefMap, TimelineItem } from '@titoforce/shared';
+import type { CallDetails, CrmRecord, EmailDetails, EmailTracking, MeetingDetails, ObjectDef, RefMap, SmsDetails, TimelineItem } from '@titoforce/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowDownLeft, ArrowUpRight, Bot, Circle, CircleCheck, History, Mail, MapPin, Paperclip, Phone, Reply, SquareCheckBig, StickyNote, Users, Workflow } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Bot, Circle, CircleCheck, History, Mail, MailOpen, MapPin, MessageSquareText, Paperclip, Phone, Reply, SquareCheckBig, StickyNote, Users, Workflow } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../api.ts';
 import { inSentence, intlLocale, type MessageKey, t, tryT, tx } from '../../i18n/index.ts';
 import { formatDate, formatDateTime, parseDate, relativeTime, todayIso } from '../../lib/format.ts';
 import { invalidateRecordData, useObjectDef, usePermissions } from '../../lib/hooks.ts';
-import { calendarLabel, callOutcomeLabel, formatBytes, formatDuration } from '../../lib/integrations.ts';
+import { calendarLabel, callOutcomeLabel, formatBytes, formatDuration, useIntegrationStatus } from '../../lib/integrations.ts';
 import { Markdown } from '../../lib/markdown.tsx';
 import { useToast } from '../feedback.tsx';
 import { Badge, Button, Card, cx, ErrorBanner, Loading } from '../ui.tsx';
-import { CallComposer, type EmailDraft, EmailComposer, MeetingComposer } from './ActivityComposers.tsx';
+import { CallComposer, type EmailDraft, EmailComposer, MeetingComposer, SmsComposer } from './ActivityComposers.tsx';
 import { downloadUrl } from './RecordFiles.tsx';
 
-const TYPE_ICON: Record<string, typeof Phone> = { Call: Phone, Email: Mail, Meeting: Users, Task: SquareCheckBig, Note: StickyNote };
+const TYPE_ICON: Record<string, typeof Phone> = { Call: Phone, Email: Mail, SMS: MessageSquareText, Meeting: Users, Task: SquareCheckBig, Note: StickyNote };
 const TYPE_TINT: Record<string, string> = {
   Call: 'bg-sky-100 text-sky-700',
   Email: 'bg-teal-100 text-teal-700',
+  SMS: 'bg-indigo-100 text-indigo-700',
   Meeting: 'bg-violet-100 text-violet-700',
   Task: 'bg-orange-100 text-orange-700',
   Note: 'bg-slate-200 text-slate-700',
@@ -38,6 +39,7 @@ function display(v: unknown): string {
 
 function Composer({ def, record, draft, draftKey, onCancelReply }: { def: ObjectDef; record: CrmRecord; draft: EmailDraft | null; draftKey: number; onCancelReply: () => void }) {
   const { def: activity } = useObjectDef('activity');
+  const sms = useIntegrationStatus().data?.telephony.sms ?? false;
   const types = activity?.fields.find((f) => f.apiName === 'type')?.options?.map((o) => o.value) ?? ['Call', 'Email', 'Meeting', 'Task', 'Note'];
   const [type, setType] = useState(types.includes('Call') ? 'Call' : types[0]!);
   useEffect(() => {
@@ -69,6 +71,8 @@ function Composer({ def, record, draft, draftKey, onCancelReply }: { def: Object
         <CallComposer def={def} record={record} />
       ) : type === 'Meeting' ? (
         <MeetingComposer def={def} record={record} />
+      ) : type === 'SMS' && sms ? (
+        <SmsComposer def={def} record={record} />
       ) : (
         <ActivityComposer key={type} type={type} record={record} />
       )}
@@ -178,6 +182,7 @@ function ActivityItem({ item, onReply }: { item: TimelineItem; onReply?: (item: 
         </p>
         {item.email && <EmailMeta email={item.email} />}
         {item.call && <CallMeta call={item.call} />}
+        {item.sms && <SmsMeta sms={item.sms} />}
         {item.meeting && <MeetingMeta meeting={item.meeting} />}
         {item.body && <p className="mt-1 line-clamp-3 text-sm whitespace-pre-wrap text-slate-600">{item.body}</p>}
         {item.attachments && item.attachments.length > 0 && (
@@ -221,17 +226,53 @@ function EmailMeta({ email }: { email: EmailDetails }) {
     ? t('integrations.from', { sender: email.fromName ? `${email.fromName} <${email.from}>` : email.from })
     : t('integrations.to', { recipients: [...email.to, ...email.cc].join(', ') });
   return (
-    <p className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-slate-500">
-      {inbound ? (
-        <ArrowDownLeft className="size-3.5 shrink-0 text-teal-600" aria-label={t('integrations.direction.inbound')} />
-      ) : (
-        <ArrowUpRight className="size-3.5 shrink-0 text-teal-600" aria-label={t('integrations.direction.outbound')} />
+    <>
+      <p className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-slate-500">
+        {inbound ? (
+          <ArrowDownLeft className="size-3.5 shrink-0 text-teal-600" aria-label={t('integrations.direction.inbound')} />
+        ) : (
+          <ArrowUpRight className="size-3.5 shrink-0 text-teal-600" aria-label={t('integrations.direction.outbound')} />
+        )}
+        <span className="min-w-0 truncate" title={who}>
+          {who}
+        </span>
+        {email.inbox && <Badge color="purple">{email.inbox.name}</Badge>}
+        <Badge color={EMAIL_STATUS_COLOR[email.status]}>{t(`integrations.emailStatus.${email.status}`)}</Badge>
+      </p>
+      {email.tracking && <TrackingStats tracking={email.tracking} />}
+    </>
+  );
+}
+
+function TrackingStats({ tracking }: { tracking: EmailTracking }) {
+  const parts = [
+    tracking.opens ? t('integrations.tracking.opened', { count: tracking.opens }) : t('integrations.tracking.notOpened'),
+    tracking.lastOpenedAt && t('integrations.tracking.lastOpened', { when: relativeTime(tracking.lastOpenedAt) }),
+    tracking.clicks ? t('integrations.tracking.clicks', { count: tracking.clicks }) : null,
+  ].filter(Boolean);
+  const clicked = tracking.links.filter((l) => l.clicks > 0);
+  return (
+    <div className="mt-0.5 text-xs text-slate-500">
+      <p className="flex min-w-0 items-center gap-1.5" title={t('integrations.tracking.estimate')}>
+        <MailOpen className="size-3.5 shrink-0 text-teal-600" aria-label={t('integrations.tracking.label')} />
+        <span className="min-w-0 truncate">{parts.join(' · ')}</span>
+      </p>
+      {clicked.length > 0 && (
+        <details className="mt-0.5 pl-5">
+          <summary className="cursor-pointer select-none hover:text-slate-700">{t('integrations.tracking.links')}</summary>
+          <ul className="mt-1 space-y-0.5">
+            {clicked.map((l) => (
+              <li key={l.url} className="flex min-w-0 items-center gap-2">
+                <span className="min-w-0 truncate" title={l.url}>
+                  {l.url}
+                </span>
+                <span className="shrink-0 tabular-nums">{t('integrations.tracking.clicks', { count: l.clicks })}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
-      <span className="min-w-0 truncate" title={who}>
-        {who}
-      </span>
-      <Badge color={EMAIL_STATUS_COLOR[email.status]}>{t(`integrations.emailStatus.${email.status}`)}</Badge>
-    </p>
+    </div>
   );
 }
 
@@ -256,6 +297,27 @@ function CallMeta({ call }: { call: CallDetails }) {
       <span className="min-w-0 truncate">{parts.join(' · ')}</span>
       {live && <Badge color="blue">{t(live)}</Badge>}
     </p>
+  );
+}
+
+const SMS_STATUS_COLOR: Record<SmsDetails['status'], string> = { queued: 'gray', sent: 'blue', delivered: 'green', undelivered: 'red', failed: 'red', received: 'indigo' };
+
+function SmsMeta({ sms }: { sms: SmsDetails }) {
+  const inbound = sms.direction === 'inbound';
+  const who = inbound ? t('integrations.from', { sender: sms.from }) : t('integrations.to', { recipients: sms.to });
+  return (
+    <>
+      <p className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-slate-500">
+        {inbound ? (
+          <ArrowDownLeft className="size-3.5 shrink-0 text-indigo-600" aria-label={t('integrations.direction.inbound')} />
+        ) : (
+          <ArrowUpRight className="size-3.5 shrink-0 text-indigo-600" aria-label={t('integrations.direction.outbound')} />
+        )}
+        <span className="min-w-0 truncate">{who}</span>
+        <Badge color={SMS_STATUS_COLOR[sms.status]}>{t(`integrations.smsStatus.${sms.status}`)}</Badge>
+      </p>
+      {sms.error && <p className="mt-0.5 text-xs text-rose-600">{sms.error}</p>}
+    </>
   );
 }
 
@@ -399,6 +461,7 @@ export function ActivityPanel({ def, record }: { def: ObjectDef; record: CrmReco
       subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`,
       inReplyTo: item.recordId ?? item.id,
       replyingTo: subject,
+      accountId: email.inbox?.accountId ?? null,
     });
     setDraftKey((k) => k + 1);
     composer.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });

@@ -587,7 +587,7 @@ export function standardObjects(): ObjectDef[] {
       listFields: ['name', 'type', 'status', 'due_date', 'related_to', 'owner_id'],
       fields: [
         text('subject', 'Subject', { required: true }),
-        picklist('type', 'Type', [['Call', 'blue'], ['Email', 'teal'], ['Meeting', 'purple'], ['Task', 'orange'], ['Note', 'gray']], { required: true, defaultValue: 'Task' }),
+        picklist('type', 'Type', [['Call', 'blue'], ['Email', 'teal'], ['SMS', 'indigo'], ['Meeting', 'purple'], ['Task', 'orange'], ['Note', 'gray']], { required: true, defaultValue: 'Task' }),
         picklist('status', 'Status', [['Open', 'yellow'], ['Completed', 'green']], { defaultValue: 'Open' }),
         date('due_date', 'Due Date'),
         lookup('related_to', 'Related To', '*', { cascadeDelete: true }),

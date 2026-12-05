@@ -1,3 +1,4 @@
+import { generateKeyPairSync, sign } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
@@ -117,6 +118,8 @@ export class FakeMailServer {
   dropAppends = false;
   /** Thrown by the next SMTP sends while set. */
   sendError: unknown = null;
+  /** Awaited when a mailbox's folders are listed, the first step of a sync, so a test can hold a sync there. */
+  beforeList: (() => Promise<void>) | null = null;
 
   addUser(user: string, password: string): void {
     this.passwords.set(user, password);
@@ -164,6 +167,7 @@ export class FakeMailServer {
       async logout() {},
       close() {},
       async list() {
+        await server.beforeList?.();
         return [{ path: 'INBOX' }, { path: 'Sent', specialUse: '\\Sent' }];
       },
       async getMailboxLock(path: string) {
@@ -303,5 +307,44 @@ export function twilioPost(app: FastifyInstance, url: string, form: Record<strin
     url,
     headers: { 'content-type': 'application/x-www-form-urlencoded', ...(sig ? { 'x-twilio-signature': sig } : {}) },
     payload: new URLSearchParams(form).toString(),
+  });
+}
+
+// ---------- Telnyx ----------
+
+const telnyxKeys = generateKeyPairSync('ed25519');
+
+/** Telnyx settings; the public key is the raw 32-byte key, base64-encoded, as the Mission Control Portal shows it. */
+export const TELNYX_ENV = {
+  TITO_TELNYX_API_KEY: 'KEY-telnyx',
+  TITO_TELNYX_PUBLIC_KEY: (telnyxKeys.publicKey.export({ type: 'spki', format: 'der' }) as Buffer).subarray(-32).toString('base64'),
+  TITO_TELNYX_NUMBER: '+14155550001',
+  TITO_TELNYX_ACCOUNT_SID: '8d2c6e4a-3f1b-4a5c-9e7d-0b1a2c3d4e5f',
+  TITO_TELNYX_APP_ID: '1293384261075731499',
+};
+
+/** Signs a webhook the way Telnyx does: Ed25519 over `timestamp|body`. */
+export const telnyxSignature = (rawBody: string, timestamp: string): string => sign(null, Buffer.from(`${timestamp}|${rawBody}`), telnyxKeys.privateKey).toString('base64');
+
+/** Posts a signed Telnyx webhook: TeXML callbacks are forms, messaging events JSON. */
+export function telnyxPost(
+  app: FastifyInstance,
+  url: string,
+  payload: { form: Record<string, string> } | { json: unknown },
+  opts: { timestamp?: number; signature?: string | null } = {},
+) {
+  const form = 'form' in payload;
+  const raw = form ? new URLSearchParams(payload.form).toString() : JSON.stringify(payload.json);
+  const timestamp = String(opts.timestamp ?? Math.floor(Date.now() / 1000));
+  const sig = opts.signature === undefined ? telnyxSignature(raw, timestamp) : opts.signature;
+  return app.inject({
+    method: 'POST',
+    url,
+    headers: {
+      'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json',
+      'telnyx-timestamp': timestamp,
+      ...(sig ? { 'telnyx-signature-ed25519': sig } : {}),
+    },
+    payload: raw,
   });
 }
