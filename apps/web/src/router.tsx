@@ -21,6 +21,7 @@ const page = (component: Page) => <LocalePage component={component} />;
 
 const Login = lazy(() => import('./pages/Login.tsx'));
 const Signup = lazy(() => import('./pages/Signup.tsx'));
+const OperatorConsole = lazy(() => import('./pages/Operator.tsx'));
 const PublicForm = lazy(() => import('./pages/PublicForm.tsx'));
 const AppHome = lazy(() => import('./pages/AppHome.tsx'));
 const ObjectList = lazy(() => import('./pages/ObjectList.tsx'));
@@ -58,6 +59,7 @@ const SetupSandboxDeploy = lazy(() => import('./pages/setup/Sandboxes.tsx').then
 export const router = createBrowserRouter([
   { path: '/login', element: page(Login), errorElement: localized(<RouteError />) },
   { path: '/signup', element: page(Signup), errorElement: localized(<RouteError />) },
+  { path: '/operator', element: page(OperatorConsole), errorElement: localized(<RouteError />) },
   { path: '/f/:formId', element: page(PublicForm), errorElement: localized(<RouteError />) },
   {
     element: localized(<RequireAuth />),

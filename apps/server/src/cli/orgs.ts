@@ -1,6 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { loadConfig, loadDotEnv } from '../config.ts';
+import { openDatabase } from '../db/database.ts';
+import { migrateControl } from '../tenancy/control.ts';
+import { OperatorStore } from '../tenancy/operators.ts';
 import { Platform } from '../tenancy/platform.ts';
 import { AppError } from '../util.ts';
 
@@ -14,7 +17,17 @@ const USAGE = `Manage organizations; each one has its own database.
   npm run orgs -- delete <id> --yes
 
 <id> is what people type on the sign-in page (or the subdomain with TITO_BASE_DOMAIN).
-A running server picks up changes within a few seconds.`;
+A running server picks up changes within a few seconds.
+
+Operators do the same in the operator console, <TITO_PUBLIC_URL>/operator. Manage their accounts with:
+
+  npm run orgs -- operators list
+  npm run orgs -- operators add <email> [--name "Grace Hopper"] [--password <password>]
+  npm run orgs -- operators password <email> [--password <password>]
+  npm run orgs -- operators remove <email>
+
+Without --password a password is generated and printed once. Operator passwords have at least 12 characters;
+setting a new one, or removing the operator, signs them out.`;
 
 loadDotEnv();
 const { positionals, values } = parseArgs({
@@ -26,11 +39,12 @@ const { positionals, values } = parseArgs({
     'admin-password': { type: 'string' },
     demo: { type: 'boolean' },
     'sample-logins': { type: 'boolean' },
+    password: { type: 'string' },
     yes: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   },
 });
-const [command, slug] = positionals;
+const [command, slug, operatorEmail] = positionals;
 if (values.help || !command) {
   console.log(USAGE);
   process.exit(command ? 0 : 1);
@@ -41,13 +55,44 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-const platform = await Platform.open(loadConfig());
-async function find(id: string | undefined) {
-  if (!id) fail(`Missing organization ID.\n\n${USAGE}`);
-  return (await platform.tenantBySlug(id)) ?? fail(`There is no organization "${id}".`);
+const config = loadConfig();
+
+function printTable(header: string[], rows: string[][]): void {
+  const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i]!.length)));
+  for (const row of [header, ...rows]) console.log(row.map((cell, i) => cell.padEnd(widths[i]!)).join('  ').trimEnd());
 }
 
-try {
+/** `operators list|add|password|remove`: the accounts of the operator console. */
+async function operatorsCommand(operators: OperatorStore, sub: string | undefined, email: string | undefined): Promise<void> {
+  if (sub === 'list') {
+    const list = await operators.list();
+    if (!list.length) console.log('There are no operators yet. Add one with: npm run orgs -- operators add <email>');
+    else printTable(['EMAIL', 'NAME', 'ADDED', 'LAST SIGN-IN'], list.map((o) => [o.email, o.name, o.createdAt.slice(0, 10), o.lastLoginAt?.slice(0, 16).replace('T', ' ') ?? '—']));
+    return;
+  }
+  if (sub !== 'add' && sub !== 'password' && sub !== 'remove') fail(`Unknown operators command "${sub ?? ''}".\n\n${USAGE}`);
+  if (!email) fail(`Missing the operator's email.\n\n${USAGE}`);
+  if (sub === 'remove') {
+    const operator = await operators.remove(email);
+    console.log(`Removed operator ${operator.email}.`);
+    return;
+  }
+  const password = values.password ?? randomBytes(18).toString('base64url');
+  const shown = values.password ? '' : `\n  password: ${password}\n  Store it now; it will not be shown again.`;
+  if (sub === 'add') {
+    const operator = await operators.add({ email, name: values.name ?? email.split('@')[0]!, password });
+    console.log(`Added operator ${operator.name} <${operator.email}>, who signs in at ${config.publicUrl ?? `http://localhost:${config.port}`}/operator.${shown}`);
+  } else {
+    const operator = await operators.setPassword(email, password);
+    console.log(`Changed the password of ${operator.email} and ended their sessions.${shown}`);
+  }
+}
+
+async function organizationCommand(platform: Platform): Promise<void> {
+  async function find(id: string | undefined) {
+    if (!id) fail(`Missing organization ID.\n\n${USAGE}`);
+    return (await platform.tenantBySlug(id)) ?? fail(`There is no organization "${id}".`);
+  }
   switch (command) {
     case 'list': {
       const tenants = await platform.listTenants();
@@ -55,9 +100,7 @@ try {
         const info = platform.info(t);
         return [t.slug, t.name, t.kind === 'sandbox' ? `sandbox (${t.sandboxType}) of ${info.parentSlug}` : 'production', t.status, t.createdAt.slice(0, 10)];
       });
-      const header = ['ID', 'NAME', 'KIND', 'STATUS', 'CREATED'];
-      const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i]!.length)));
-      for (const row of [header, ...rows]) console.log(row.map((cell, i) => cell.padEnd(widths[i]!)).join('  ').trimEnd());
+      printTable(['ID', 'NAME', 'KIND', 'STATUS', 'CREATED'], rows);
       break;
     }
     case 'create': {
@@ -95,9 +138,26 @@ try {
     default:
       fail(`Unknown command "${command}".\n\n${USAGE}`);
   }
+}
+
+try {
+  if (command === 'operators') {
+    const db = openDatabase(config.databaseUrl);
+    try {
+      await migrateControl(db);
+      await operatorsCommand(new OperatorStore(db), slug, operatorEmail);
+    } finally {
+      await db.close();
+    }
+  } else {
+    const platform = await Platform.open(config);
+    try {
+      await organizationCommand(platform);
+    } finally {
+      await platform.close();
+    }
+  }
 } catch (err) {
   if (err instanceof AppError) fail(err.message);
   throw err;
-} finally {
-  await platform.close();
 }

@@ -13,7 +13,8 @@ import * as schemas from './schemas.ts';
 
 export const SESSION_MAX_AGE_S = 7 * 24 * 3600;
 
-class AttemptLimiter {
+/** Counts failed sign-in attempts per key (account or client IP) in a sliding window, including attempts still running. */
+export class AttemptLimiter {
   private entries = new Map<string, { failures: number[]; pending: number }>();
   private limit: number;
   private windowMs: number;

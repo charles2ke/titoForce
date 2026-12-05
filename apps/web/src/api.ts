@@ -168,10 +168,10 @@ export class ApiError extends Error {
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
-let unauthorizedHandler: (() => void) | null = null;
+let unauthorizedHandler: ((path: string) => void) | null = null;
 
-/** Called when a signed-in request gets a 401 (expired or revoked session). */
-export function onUnauthorized(handler: (() => void) | null): void {
+/** Called with the request's path when a signed-in request gets a 401 (expired or revoked session). */
+export function onUnauthorized(handler: ((path: string) => void) | null): void {
   unauthorizedHandler = handler;
 }
 
@@ -211,7 +211,7 @@ async function request<T>(method: Method, path: string, body?: unknown, opts: Re
   }
   if (!res.ok) {
     const err = (data as ApiErrorBody | null)?.error;
-    if (res.status === 401 && !path.startsWith('/api/auth/')) unauthorizedHandler?.();
+    if (res.status === 401 && !path.startsWith('/api/auth/')) unauthorizedHandler?.(path);
     throw new ApiError(res.status, err?.code ?? 'http_error', err?.message ?? `Request failed (${res.status})`, err?.details);
   }
   return data as T;

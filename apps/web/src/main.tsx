@@ -18,8 +18,9 @@ const queryClient = new QueryClient({
   },
 });
 
-// Any 401 outside the auth endpoints means the session expired: drop it so the router shows the login page.
-onUnauthorized(() => queryClient.setQueryData(['session'], null));
+// Any 401 outside the auth endpoints means the session expired: drop it so the router shows the login page. The
+// operator console (/operator) has its own session.
+onUnauthorized((path) => queryClient.setQueryData([path.startsWith('/api/operator/') ? 'operator-session' : 'session'], null));
 // Metadata (object, field and app labels) is translated by the server per request. Requests already on their way ask
 // for the previous language: cancel them first, as refetching would reuse a first load that has no data yet.
 onLocaleChange(() => {

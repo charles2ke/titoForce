@@ -12,6 +12,8 @@ export const EMAIL_FROM = 'crm@titoforce.example';
 export const TWILIO = { accountSid: 'e2e-fake-account', authToken: 'e2e-twilio-auth-token', number: '+14155550199' };
 export const GOOGLE_CLIENT_ID = 'e2e-client.apps.googleusercontent.com';
 export const MICROSOFT_CLIENT_ID = '00000000-0000-0000-0000-00000000e2e0';
+/** The operator console's account, which e2e/server.ts adds with `npm run orgs -- operators add` before the server starts. */
+export const OPERATOR = { email: 'operator@titoforce.example', name: 'Olive Operator', password: 'e2e-operator-password' };
 
 export interface RelayedMail {
   from: string;

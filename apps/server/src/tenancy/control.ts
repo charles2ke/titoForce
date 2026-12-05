@@ -2,7 +2,10 @@ import type { DeploymentRecord, OrganizationKind, OrganizationStatus, SandboxTyp
 import { type Db, parseJson } from '../db/database.ts';
 import { type Migration, runMigrations } from '../db/schema.ts';
 
-/** The control plane: tables in the default organization's database listing every organization (tenant) and deployment. */
+/**
+ * The control plane: tables in the default organization's database listing every organization (tenant) and deployment,
+ * and the operators who manage organizations in the operator console.
+ */
 
 export interface Tenant {
   id: string;
@@ -22,7 +25,7 @@ export interface Tenant {
   refreshedAt: string | null;
 }
 
-export const CONTROL_TABLES = ['platform_deployments', 'platform_tenants', 'platform_migrations'] as const;
+export const CONTROL_TABLES = ['platform_operator_sessions', 'platform_operators', 'platform_deployments', 'platform_tenants', 'platform_migrations'] as const;
 
 const CONTROL_MIGRATIONS: Migration[] = [
   {
@@ -55,6 +58,27 @@ const CONTROL_MIGRATIONS: Migration[] = [
         created_at TEXT NOT NULL
       )`,
       `CREATE INDEX idx_platform_deployments_target ON platform_deployments (target_id, created_at)`,
+    ],
+  },
+  {
+    version: 2,
+    statements: () => [
+      `CREATE TABLE platform_operators (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_login_at TEXT
+      )`,
+      // id is the SHA-256 of the session token.
+      `CREATE TABLE platform_operator_sessions (
+        id TEXT PRIMARY KEY,
+        operator_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX idx_platform_operator_sessions_operator ON platform_operator_sessions (operator_id)`,
     ],
   },
 ];

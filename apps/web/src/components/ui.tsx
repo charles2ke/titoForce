@@ -209,6 +209,7 @@ export function Modal({
   children,
   footer,
   size = 'md',
+  dismissible = true,
 }: {
   open: boolean;
   onClose: () => void;
@@ -216,16 +217,20 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   size?: 'sm' | 'md' | 'lg' | 'xl';
+  /** False ignores Escape and clicks outside the dialog, for content that can't be shown again. */
+  dismissible?: boolean;
 }) {
   const titleId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const dismissibleRef = useRef(dismissible);
+  dismissibleRef.current = dismissible;
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement as HTMLElement | null;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeRef.current();
+      if (e.key === 'Escape' && dismissibleRef.current) closeRef.current();
     };
     document.addEventListener('keydown', onKey);
     const first = panel.current?.querySelector<HTMLElement>('input:not([type=hidden]):not([disabled]), textarea, select');
@@ -238,7 +243,7 @@ export function Modal({
   if (!open) return null;
   const width = { sm: 'max-w-md', md: 'max-w-xl', lg: 'max-w-3xl', xl: 'max-w-5xl' }[size];
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 px-[max(1rem,var(--safe-left),var(--safe-right))] pt-[max(8vh,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] backdrop-blur-[1px]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 px-[max(1rem,var(--safe-left),var(--safe-right))] pt-[max(8vh,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] backdrop-blur-[1px]" onMouseDown={(e) => dismissible && e.target === e.currentTarget && onClose()}>
       <div ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} className={cx('w-full animate-fade-in rounded-2xl bg-white shadow-2xl outline-none', width)}>
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
           <h2 id={titleId} className="text-base font-semibold text-slate-900">

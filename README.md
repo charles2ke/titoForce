@@ -382,7 +382,8 @@ All screenshots show the demo company. Select one to see it full size.
   - People enter their organization's ID on the sign-in page, or use its own address: a subdomain when
     `TITO_BASE_DOMAIN` is set, otherwise one starting with `/org/<ID>`. See [Organizations](#organizations).
   - With `TITO_ALLOW_SIGNUP=true`, anyone can create an organization and becomes its administrator. Operators manage
-    organizations with `npm run orgs` (`list`, `create`, `suspend`, `resume` and `delete`).
+    organizations in the [operator console](#operator-console) or with `npm run orgs` (`list`, `create`, `suspend`,
+    `resume` and `delete`).
   - A single-organization install works as before: its organization keeps using `TITO_DATABASE_URL`.
 - **Sandboxes**: copies of an organization for building and testing changes, in Setup → _Sandboxes_ (up to 10).
   - _Developer_ sandboxes copy the configuration and users. _Full copy_ sandboxes also copy every record and its
@@ -560,6 +561,13 @@ command prints the administrator's generated password.
 npm run orgs -- create acme --name "Acme Inc" --admin-email ada@acme.example --demo
 ```
 
+To manage organizations in the browser, add an operator account, then sign in at http://127.0.0.1:3000/operator
+with the password the command prints. See [Operator console](#operator-console).
+
+```bash
+npm run orgs -- operators add grace@example.com --name "Grace Hopper"
+```
+
 ## Configuration
 
 Settings are environment variables, or a `.env` file in the repository root. Variables already set in the environment
@@ -612,6 +620,36 @@ are not available.
 
 The default organization's mailboxes and calendars sync in the background all the time. Those of other organizations
 sync while the organization is in use: from its first request until nobody has used it for 10 minutes.
+
+#### Operator console
+
+The people who run the server manage its organizations at `/operator`, such as `https://crm.example.com/operator`.
+
+- The console lists every organization, each followed by its sandboxes, with its status. It shows why an organization
+  could not be created or a sandbox copied.
+- **New organization** creates an organization and its first administrator, with sample records if you like. Leave
+  the administrator's password blank to generate one. It is shown once, so that dialog doesn't close on Escape or a
+  click outside it.
+- Suspending an organization stops everyone from signing in to it or using it until it is resumed. Its data is kept.
+- Deleting an organization deletes its database and its sandboxes. The default organization can't be suspended or
+  deleted.
+- The console doesn't show an organization's records. To work in one, operators open it and sign in with one of its
+  accounts, like anyone else.
+
+Operators have their own accounts, stored with the list of organizations rather than in any of them. They are managed
+on the server:
+
+```bash
+npm run orgs -- operators add grace@example.com --name "Grace Hopper"  # prints a generated password
+npm run orgs -- operators list
+npm run orgs -- operators password grace@example.com                   # a new password; signs her out
+npm run orgs -- operators remove grace@example.com                     # also signs her out
+```
+
+- Pass `--password` to choose a password instead; operator passwords have at least 12 characters.
+- An operator stays signed in for 12 hours.
+- Until an operator account exists, nobody can sign in to the console.
+- `npm run db:reset` deletes the operator accounts too.
 
 ### AI providers
 
@@ -812,7 +850,7 @@ not available in the apps yet: people sign in with their password, and their two
 apps/
   server/   Fastify API (Node.js, native TypeScript)
     src/db/          SQLite and PostgreSQL adapters, schema and versioned migrations
-    src/tenancy/     organizations and sandboxes: a database for each, copies and deployments
+    src/tenancy/     organizations and sandboxes (a database for each, copies and deployments), operator accounts
     src/routes/      HTTP API routes, and the WebSocket for real-time updates
     src/platform/    metadata, records, query builder, users and roles, sharing rules, two-factor
                      authentication, single sign-on (OIDC, SAML), list views, page layouts, translations,
@@ -824,7 +862,7 @@ apps/
     src/integrations/ email (Gmail, Microsoft Graph, IMAP/SMTP), calendar sync and links, Twilio calls, files
     src/seed/        standard objects, roles, apps, agents and the demo company
     src/i18n/        built-in translations of the standard objects and apps
-    src/cli/         database reset (`npm run db:reset`) and organizations (`npm run orgs`)
+    src/cli/         database reset (`npm run db:reset`), organizations and operators (`npm run orgs`)
   web/      React 19, Vite, Tailwind CSS 4, TanStack Query, Recharts; interface text in src/i18n/messages/
   mobile/   Capacitor project for the iOS and Android apps
 packages/
@@ -845,10 +883,12 @@ e2e/        Playwright end-to-end tests
     browsers then reload what they show.
 - **Each organization has its own database.** On SQLite it is a file in a folder next to the main database
   (`titoforce-orgs/` for `titoforce.db`); on PostgreSQL, a schema in the same database.
-  - The default organization uses `TITO_DATABASE_URL` itself, which also lists the other organizations.
+  - The default organization uses `TITO_DATABASE_URL` itself, which also lists the other organizations and holds
+    the operator accounts.
   - A request's organization comes from an `/org/<ID>` path prefix, the `X-Tito-Org` header or `org` query
     parameter, its subdomain (with `TITO_BASE_DOMAIN`), or its bearer token. Databases unused for 10 minutes are
-    closed and reopened on the next request.
+    closed and reopened on the next request. Requests to the operator console's API (`/api/operator`) belong to no
+    organization.
 - **Agents run as background jobs.** The API returns a run ID straight away and the UI polls for the result. Runs
   are capped at a fixed number of model steps and tool calls, and automation chains have a depth limit, so agents
   and automations cannot trigger each other forever.
@@ -909,6 +949,10 @@ npm run e2e         # builds the web app, then runs Playwright against a fresh d
   database, so a session only works in the organization where it was created.
 - **Sign-up is off by default.** With `TITO_ALLOW_SIGNUP=true`, anyone who can reach the server can create an
   organization, and with it a database. Sign-ups are limited to 10 per client IP per hour.
+- **The operator console** can create, suspend and delete every organization. Operator accounts can only be added on
+  the server, with `npm run orgs`, and sign in with a password of at least 12 characters, without two-factor
+  authentication. Their sessions last 12 hours, in an HttpOnly, SameSite=Strict cookie that is only sent to the
+  console's API. The server logs every operator sign-in and change, with the operator's email address.
 - **Sandboxes copy production's users, including their password hashes, two-factor secrets and single sign-on
   identities**, and _Full copy_ sandboxes copy every record too. Only administrators can create them, but anyone who
   could sign in to production when a sandbox was copied can sign in to it, with the password they had then.
@@ -920,6 +964,7 @@ npm run e2e         # builds the web app, then runs Playwright against a fresh d
   `TITO_CORS_ORIGINS`, and only with bearer tokens: the server never allows cookies cross-origin.
 - **Rate limits** are kept in memory by each server process:
   - Sign-in: 10 failures per account and 50 per client IP in 15 minutes.
+  - Operator console sign-in: 10 failures per account and 20 per client IP in 15 minutes.
   - Two-factor codes, and passwords that confirm two-factor changes: 5 failures per user in 15 minutes.
   - Password changes: 10 failures per user in 15 minutes.
   - Agent chat: 30 messages per user per minute.
@@ -961,12 +1006,12 @@ titoForce covers the core of each product area but none of these products in ful
   - No sales tax engine, landed costs, lot or serial numbers, manufacturing (MRP) or bank reconciliation.
 - **Marketing**: email marketing campaigns and journeys.
 - **HR**: payroll, benefits and compensation planning.
-- **Security**: single logout, SCIM user provisioning, passkeys, and sharing with individual users or groups.
+- **Security**: single logout, SCIM user provisioning, passkeys, two-factor authentication for operators, and sharing
+  with individual users or groups.
 - **Platform**:
   - Real-time updates only reach people connected to the same server process. Running several processes would
     need a shared message bus.
   - Deployments add and update components in production but never delete them, and they cannot be undone.
-  - Organizations are managed with `npm run orgs`; there is no operator console.
   - Only the default organization can use the server's SMTP relay and Twilio number. The mailboxes and calendars of
     other organizations only sync while the organization is in use (see [Organizations](#organizations)).
 - **Mobile**: offline data, push notifications, app store releases, and single sign-on in the iOS and Android apps.

@@ -41,6 +41,7 @@ import setupIntegrations from './setupIntegrations.ts';
 import composers from './composers.ts';
 import recordFiles from './recordFiles.ts';
 import mfa from './mfa.ts';
+import operator from './operator.ts';
 
 /** English source catalog: one namespace per UI area. */
 export default {
@@ -87,4 +88,5 @@ export default {
   composers,
   recordFiles,
   mfa,
+  operator,
 };

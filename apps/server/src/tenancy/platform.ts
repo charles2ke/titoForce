@@ -10,12 +10,13 @@ import { tenantServices } from './context.ts';
 import { insertDeployment, insertTenant, listDeployments, migrateControl, type Tenant, type TenantRow, toTenant, updateTenant } from './control.ts';
 import { copyOrganization } from './copy.ts';
 import { DEFAULT_TENANT_ID, dropDatabase, ensureDatabase, isMemoryUrl, tenantDatabaseUrl } from './locator.ts';
+import { OperatorStore } from './operators.ts';
 import { organizationConfig } from './urls.ts';
 
 export const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const SANDBOX_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?$/;
 const RESERVED_SLUGS = new Set([
-  'default', 'www', 'api', 'app', 'apps', 'admin', 'platform', 'login', 'signup', 'static', 'assets', 'mail', 'email', 'help', 'support', 'status',
+  'default', 'www', 'api', 'app', 'apps', 'admin', 'platform', 'operator', 'login', 'signup', 'static', 'assets', 'mail', 'email', 'help', 'support', 'status',
   'docs', 'blog', 'sandbox', 'test', 'demo', 'titoforce', 'system', 'root', 'auth', 'cdn', 'ws', 'realtime',
 ]);
 export const MAX_SANDBOXES = 10;
@@ -66,6 +67,8 @@ export class Platform {
   readonly config: Config;
   /** Services of the organization handling the current request (see tenancy/context.ts). */
   readonly services: Services = tenantServices();
+  /** Accounts of the operator console; null without a registry (`single()`). */
+  readonly operators: OperatorStore | null;
   private control: Db | null;
   private opts: ServiceOptions;
   private tenants = new Map<string, Tenant>();
@@ -80,6 +83,7 @@ export class Platform {
   private constructor(config: Config, control: Db | null, opts: ServiceOptions) {
     this.config = config;
     this.control = control;
+    this.operators = control ? new OperatorStore(control) : null;
     this.opts = opts;
   }
 

@@ -31,6 +31,8 @@ declare module 'fastify' {
     formPost?: boolean;
     /** Signed provider callback (e.g. Twilio) that may post form-encoded bodies; implies `public`. */
     webhook?: boolean;
+    /** Operator console API: served outside every organization and authenticated by the operator session instead. */
+    operator?: boolean;
   }
 }
 

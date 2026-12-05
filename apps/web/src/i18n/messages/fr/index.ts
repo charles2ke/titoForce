@@ -42,6 +42,7 @@ import setupIntegrations from './setupIntegrations.ts';
 import composers from './composers.ts';
 import recordFiles from './recordFiles.ts';
 import mfa from './mfa.ts';
+import operator from './operator.ts';
 
 const messages: Translation = {
   common,
@@ -87,6 +88,7 @@ const messages: Translation = {
   composers,
   recordFiles,
   mfa,
+  operator,
 };
 
 export default messages;

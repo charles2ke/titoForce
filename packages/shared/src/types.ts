@@ -960,6 +960,46 @@ export interface SandboxList {
   max: number;
 }
 
+/**
+ * Someone who runs the server and manages its organizations in the operator console (`/operator`). Operators are not
+ * users of any organization; they are added with `npm run orgs -- operators add`.
+ */
+export interface OperatorInfo {
+  id: string;
+  email: string;
+  name: string;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+/** `GET /api/operator/session` and `POST /api/operator/login`. */
+export interface OperatorSession {
+  operator: OperatorInfo;
+}
+
+/** An organization (production or sandbox) as listed in the operator console. */
+export interface OperatorOrganization extends OrganizationInfo {
+  /** Why creating it (or the last sandbox refresh) failed, if it did. */
+  error: string | null;
+  /** The organization the server opens when none is named; it holds the registry and cannot be suspended or deleted. */
+  isDefault: boolean;
+}
+
+/** `GET /api/operator/organizations`: every organization on the server, sandboxes included. */
+export interface OperatorOrganizationList {
+  organizations: OperatorOrganization[];
+  /** Organizations are addressed by subdomain (`acme.<baseDomain>`); null when they are not. */
+  baseDomain: string | null;
+}
+
+/** `POST /api/operator/organizations`. */
+export interface OperatorCreateOrganizationResult {
+  organization: OperatorOrganization;
+  adminEmail: string;
+  /** Generated when none was given; it is shown only this once. */
+  adminPassword: string | null;
+}
+
 /** Bootstrap data for the sign-in page (`GET /api/config`). */
 export interface PublicConfig {
   demo: boolean;

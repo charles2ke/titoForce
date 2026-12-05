@@ -45,6 +45,17 @@ export const signup = z.object({
   issueToken: z.boolean().optional(),
 });
 export const userLocale = z.object({ locale: z.enum(SUPPORTED_LOCALES).nullable() });
+export const operatorLogin = z.object({ email: z.string().min(1).max(254), password: z.string().min(1).max(200) });
+/** Operator console: a new production organization and its first administrator (a blank password is generated). */
+export const operatorCreateOrganization = z.object({
+  organization: z.string().min(1).max(64),
+  name: z.string().trim().min(1).max(80),
+  adminEmail: z.string().trim().min(3).max(254),
+  adminName: z.string().trim().max(80).optional(),
+  adminPassword: z.string().max(200).optional(),
+  demo: z.boolean().optional(),
+  sampleLogins: z.boolean().optional(),
+});
 export const createSandbox = z.object({ name: z.string().min(1).max(20), type: z.enum(['developer', 'full']) });
 export const deploy = z.object({
   components: z
